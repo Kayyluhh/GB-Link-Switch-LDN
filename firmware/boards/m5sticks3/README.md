@@ -3,10 +3,9 @@
 The bridge firmware for the [M5Stack StickS3](https://docs.m5stack.com/en/core/StickS3)
 (SKU K150), wired to a GB-Link through its Grove port, with the link's state on the screen.
 
-**Not tried on a real StickS3 yet.** It builds, the screen's pictures are tested on a PC, and
-in Espressif's emulator, which has no radio, screen or power chip, it boots and finds its
-PSRAM. The pins come from M5Stack's schematic and the screen and power settings from M5Stack's
-own drivers.
+Runs on a real StickS3: the screen works, and so does the link with the web page carrying a
+GB-Link's traffic over USB. **The Grove port's wires have not been tried yet.** The pins come
+from M5Stack's schematic and the screen and power settings from M5Stack's own drivers.
 
 ![The status screens: radio ready, the details page, keys needed, searching, room found, a trade, a room open, a multi battle, no GB-Link](../../../images/sticks3-screens.png)
 
@@ -53,7 +52,9 @@ To build it, from `firmware/`: `tools/build.sh M5STICKS3`, then `tools/package_w
 StickS3. Install `web/firmware/bridge/m5sticks3/ldn_bridge.bin` with it, from its WebUI or an
 SD card. The web page's *Install firmware* and the `esptool` command above replace Launcher
 instead. In the emulator, the bootloader and partition layout of Launcher's StickS3 release
-started this firmware from an app slot; installing through its menus is untested.
+started this firmware from an app slot. On a real StickS3 two early builds installed with
+Launcher crashed as the web page connected (an interrupt watchdog reset, cause not found);
+flashed directly, a later build works. Until that is understood, flash directly.
 
 - Every power-on or reset shows Launcher first; it then starts the bridge.
 - Send `prod.keys` from the web page while the bridge is running, not Launcher. The keys go
