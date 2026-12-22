@@ -11,11 +11,12 @@ if(target STREQUAL "esp32")
     set(chip_requires "")
 elseif(target STREQUAL "esp32s3")
     set(chip_sources ${BRIDGE_TRANSPORT_USB})
-    # The last two for the StickS3's screen and power chip: requirements cannot depend on
+    # The last three for the StickS3's screen and power chip: requirements cannot depend on
     # the configuration, sources can.
-    set(chip_requires esp_driver_usb_serial_jtag esp_driver_spi esp_driver_ledc)
+    set(chip_requires esp_driver_usb_serial_jtag esp_driver_spi esp_driver_ledc esp_app_format)
     if(CONFIG_BRIDGE_BOARD_M5STICKS3)
-        list(APPEND chip_sources "../boards/m5sticks3/m5sticks3_board.c" "../boards/m5sticks3/stick_ui.c")
+        list(APPEND chip_sources "../boards/m5sticks3/m5sticks3_board.c" "../boards/m5sticks3/stick_ui.c"
+             "../boards/m5sticks3/crash_report.c")
     endif()
 elseif(target STREQUAL "esp32c3" OR target STREQUAL "esp32c5")
     set(chip_sources ${BRIDGE_TRANSPORT_USB})
@@ -35,6 +36,10 @@ idf_component_register(
     REQUIRES ${BRIDGE_REQUIRES} ${chip_requires} rfu_adapter
     WHOLE_ARCHIVE
 )
+
+if(CONFIG_BRIDGE_BOARD_M5STICKS3)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+endif()
 
 if(target STREQUAL "esp32")
     # With the adapter on its pins the original ESP32 has static RAM for three Switches in

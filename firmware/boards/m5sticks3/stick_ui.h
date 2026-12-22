@@ -24,6 +24,7 @@ typedef enum
 
 typedef struct
 {
+    bool starting;          /* the bridge does not run yet; nothing else is known */
     pia_bridge_view_t bridge;
     stick_link_t link;
     const char *version;
@@ -60,3 +61,6 @@ int stick_ui_battery_percent(int millivolts);
    the high byte first as the panel takes it. The screen is drawn a band at a time, so it
    needs no full frame in memory. */
 void stick_ui_render(const stick_view_t *view, stick_page_t page, int y0, int rows, uint16_t *pixels);
+
+/* The same for up to seven plain lines of 30 characters: the last crash. */
+void stick_ui_render_lines(const char *const *lines, int count, int y0, int rows, uint16_t *pixels);

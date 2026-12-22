@@ -76,6 +76,13 @@ started this firmware from an app slot; installing through its menus is untested
 On battery the screen dims a minute after the last change; the next press only wakes it.
 Brightness and orientation are remembered.
 
+## After a crash
+
+If the firmware crashed, the next start shows where for 30 seconds, or until a button is
+pressed, and prints the same to USB once a second. The first line is the reason; the numbers
+after it are code addresses, core 0's then core 1's, which `xtensa-esp32s3-elf-addr2line`
+turns into source lines with the `ldn_bridge.elf` of the build named on the screen.
+
 ## Wired straight to a GBA
 
 As on other boards, with no GB-Link the StickS3 can be the wireless adapter itself, on the

@@ -57,6 +57,7 @@ void stick_ui_status(const stick_view_t *v, stick_status_t *out)
     const char *partner = readable(b->partner) ? b->partner : "the Switch";
     char detail[64];
 
+    if (v->starting) { say(out, STICK_TONE_IDLE, "starting", "the radio comes up"); return; }
     /* A live session first: whatever else is odd, it is running. */
     if (b->linked)
     {
@@ -269,4 +270,11 @@ void stick_ui_render(const stick_view_t *view, stick_page_t page, int y0, int ro
     memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
     if (page == STICK_PAGE_DETAILS) details_page(&band, view);
     else status_page(&band, view);
+}
+
+void stick_ui_render_lines(const char *const *lines, int count, int y0, int rows, uint16_t *pixels)
+{
+    const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
+    memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
+    for (int i = 0; i < count; ++i) text(&band, &kSmall, 0, 1 + i * 19, i ? WHITE : RED, lines[i]);
 }

@@ -12,6 +12,7 @@
  *   around. The power button belongs to the power chip: one click resets, two turn off.
  */
 #include <stdatomic.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "driver/gpio.h"
@@ -27,6 +28,7 @@
 #include "freertos/task.h"
 #include "nvs.h"
 
+#include "crash_report.h"
 #include "ldn_control.h"
 #include "ldn_keys.h"
 #include "ldn_session.h"
@@ -56,7 +58,7 @@ static const char *TAG = "sticks3";
 
 #define PM1_ADDRESS 0x6e
 #define PM1_POWER_SOURCE 0x04   /* bit 0: USB */
-#define PM1_POWER_CONFIG 0x06   /* bit 3: 5 V out on the Grove and Hat connectors */
+#define PM1_POWER_CONFIG 0x06   /* bits 0 to 3: charging, 5 V converter, 3.3 V, 5 V out */
 #define PM1_I2C_CONFIG 0x09     /* low bits: idle seconds before the chip sleeps, 0 never */
 #define PM1_GPIO_MODE 0x10      /* 1: output */
 #define PM1_GPIO_OUT 0x11
@@ -73,6 +75,7 @@ static const char *TAG = "sticks3";
    peripheral would bring an interrupt on the bridge's and Wi-Fi's core. */
 #define I2C_HALF_US 5
 #define I2C_STRETCH_US 2000
+#define PM1_SETTLE_US 500   /* between a write and what follows it, as M5Stack's library waits */
 
 static bool s_pm1_ready;
 
@@ -167,6 +170,7 @@ static bool pm1_write(uint8_t reg, uint8_t value)
 {
     const bool ok = i2c_start() && i2c_put(PM1_ADDRESS << 1) && i2c_put(reg) && i2c_put(value);
     i2c_stop();
+    esp_rom_delay_us(PM1_SETTLE_US);
     return ok;
 }
 
@@ -174,24 +178,32 @@ static bool pm1_write(uint8_t reg, uint8_t value)
    supply. */
 static bool pm1_change(uint8_t reg, uint8_t clear, uint8_t set)
 {
-    uint8_t value;
-    if (!pm1_read(reg, &value, 1)) return false;
-    const uint8_t wanted = (uint8_t)((value & ~clear) | set);
-    return wanted == value || pm1_write(reg, wanted);
+    for (int attempt = 0; attempt < 5; ++attempt)
+    {
+        if (attempt) vTaskDelay(pdMS_TO_TICKS(5));
+        uint8_t value;
+        if (!pm1_read(reg, &value, 1)) continue;
+        const uint8_t wanted = (uint8_t)((value & ~clear) | set);
+        if (wanted == value) return true;
+        /* Read back on the next pass: true only once the register holds it. */
+        pm1_write(reg, wanted);
+    }
+    return false;
 }
 
 static bool power_start(void)
 {
     i2c_setup();
-    /* The chip may be asleep: the first tries wake it. */
-    int tries = 20;
+    /* The chip may be asleep, and it may take most of a second to answer. */
+    int tries = 100;
     while (!pm1_write(PM1_I2C_CONFIG, 0))
     {
         if (--tries == 0) return false;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    /* No 5 V on the Grove port: a GB-Link there has its own supply. */
-    bool ok = pm1_change(PM1_POWER_CONFIG, 1 << 3, 0);
+    /* Charging, the 5 V converter and the 3.3 V rail on. No 5 V out on the Grove port: a
+       GB-Link there has its own supply. */
+    bool ok = pm1_change(PM1_POWER_CONFIG, 1 << 3, 7);
     ok &= pm1_change(PM1_GPIO_FUNCTION, 3 << (2 * PM1_CHARGING_PIN) | 3 << (2 * PM1_SCREEN_PIN), 0);
     ok &= pm1_change(PM1_GPIO_MODE, 1 << PM1_CHARGING_PIN, 1 << PM1_SCREEN_PIN);
     ok &= pm1_change(PM1_GPIO_DRIVE, 1 << PM1_SCREEN_PIN, 0);
@@ -306,17 +318,32 @@ static bool lcd_start(void)
     return true;
 }
 
+/* s_band holds rows y on. */
+static void lcd_send_band(int y)
+{
+    const int left = 40, right = left + STICK_UI_WIDTH - 1;
+    const int top = s_first_row + y, bottom = top + BAND_ROWS - 1;
+    LCD(0x2a, (uint8_t)(left >> 8), (uint8_t)left, (uint8_t)(right >> 8), (uint8_t)right);
+    LCD(0x2b, (uint8_t)(top >> 8), (uint8_t)top, (uint8_t)(bottom >> 8), (uint8_t)bottom);
+    lcd_command(0x2c, NULL, 0);
+    lcd_send(true, s_band, sizeof(s_band));
+}
+
 static void lcd_draw(const stick_view_t *view, stick_page_t page)
 {
     for (int y = 0; y < STICK_UI_HEIGHT; y += BAND_ROWS)
     {
         stick_ui_render(view, page, y, BAND_ROWS, s_band);
-        const int left = 40, right = left + STICK_UI_WIDTH - 1;
-        const int top = s_first_row + y, bottom = top + BAND_ROWS - 1;
-        LCD(0x2a, (uint8_t)(left >> 8), (uint8_t)left, (uint8_t)(right >> 8), (uint8_t)right);
-        LCD(0x2b, (uint8_t)(top >> 8), (uint8_t)top, (uint8_t)(bottom >> 8), (uint8_t)bottom);
-        lcd_command(0x2c, NULL, 0);
-        lcd_send(true, s_band, sizeof(s_band));
+        lcd_send_band(y);
+    }
+}
+
+static void lcd_draw_lines(const char *const *lines, int count)
+{
+    for (int y = 0; y < STICK_UI_HEIGHT; y += BAND_ROWS)
+    {
+        stick_ui_render_lines(lines, count, y, BAND_ROWS, s_band);
+        lcd_send_band(y);
     }
 }
 
@@ -352,6 +379,8 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static stick_view_t s_shared;     /* the bridge's part of the view */
 static bool s_shared_ready;
 static atomic_bool s_power_ok, s_screen_ok;
+static crash_report_t s_crash;
+static atomic_bool s_crashed;     /* and its report is still on the screen */
 
 /* The last level is off. On battery the picture dims once nothing has changed for a while. */
 static const uint8_t kBrightness[] = {40, 110, 255, 0};
@@ -413,9 +442,25 @@ static void screen_task(void *arg)
         vTaskDelete(NULL);
     }
     atomic_store(&s_screen_ok, true);
-    /* The first view comes once the bridge runs; NVS is up by then too. */
     static stick_view_t view, shown;
     static stick_status_t status, shown_status;
+    lcd_orient(false);
+    if (s_crashed)
+    {
+        const char *lines[CRASH_LINES];
+        for (int i = 0; i < CRASH_LINES; ++i) lines[i] = s_crash.screen[i];
+        lcd_draw_lines(lines, CRASH_LINES);
+        lcd_command(0x29, NULL, 0);
+        backlight_set(kBrightness[1]);
+        while (atomic_load(&s_crashed)) vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    /* On before the radio starts, so a start that fails can be told from a dead screen. */
+    view.starting = true;
+    view.version = "v" BRIDGE_VERSION;
+    lcd_draw(&view, STICK_PAGE_STATUS);
+    lcd_command(0x29, NULL, 0);
+    backlight_set(kBrightness[1]);
+    /* The first view comes once the bridge runs; NVS is up by then too. */
     bool ready = false;
     while (!ready)
     {
@@ -432,7 +477,7 @@ static void screen_task(void *arg)
     battery_t battery = {0};
     int64_t next_battery = 0, active_ms = 0, save_at = 0;
     int duty = -1;
-    bool redraw = true, lit = false;
+    bool redraw = true;
     for (;; vTaskDelay(pdMS_TO_TICKS(20)))
     {
         const int64_t now = esp_timer_get_time() / 1000;
@@ -477,7 +522,6 @@ static void screen_task(void *arg)
             shown = view;
             redraw = false;
             lcd_draw(&view, page);
-            if (!lit) { lcd_command(0x29, NULL, 0); lit = true; }   /* never shows old memory */
         }
         int wanted = kBrightness[s_settings.brightness];
         if (now - active_ms > DIM_AFTER_MS && !view.usb && wanted > DIM_DUTY) wanted = DIM_DUTY;
@@ -489,8 +533,23 @@ static void screen_task(void *arg)
 
 const char *bridge_board_name(void) { return "m5sticks3"; }
 
+/* Holds the start, and with it whatever crashed, while the report can be read. */
+#define CRASH_SHOWN_MS 30000
+
+static void crash_show(void)
+{
+    for (int ms = 0; ms < CRASH_SHOWN_MS; ms += 20)
+    {
+        if (ms % 1000 == 0) printf("%s", s_crash.console);
+        vTaskDelay(pdMS_TO_TICKS(20));
+        if (ms >= 1000 && (!gpio_get_level(PIN_KEY1) || !gpio_get_level(PIN_KEY2))) break;
+    }
+    atomic_store(&s_crashed, false);
+}
+
 void bridge_board_init(void)
 {
+    atomic_store(&s_crashed, crash_report_take(&s_crash));
     const gpio_config_t keys = {
         .pin_bit_mask = 1ULL << PIN_KEY1 | 1ULL << PIN_KEY2,
         .mode = GPIO_MODE_INPUT,
@@ -499,6 +558,7 @@ void bridge_board_init(void)
     gpio_config(&keys);
     /* Lowest of this firmware's tasks, on the core Wi-Fi does not use. */
     xTaskCreatePinnedToCore(screen_task, "screen", 4096, NULL, 1, NULL, 1);
+    if (s_crashed) crash_show();
 }
 
 /* A GB-Link takes up to a few seconds from power-up to its adapter's first report. */
