@@ -222,8 +222,10 @@ export class EspDevice extends EventTarget {
         if (crash || restarts >= 2) {
             const detail = ['file:', 'func:', 'expression:']
                 .map((label) => text.match(new RegExp(`${label}[^\\r\\n]*`))?.[0]).filter(Boolean).join(' ');
+            // Where each core was in a panic, for whoever has the firmware's symbols.
+            const where = (text.match(/PC +: 0x[0-9a-f]+|EXCVADDR *: 0x[0-9a-f]+|Backtrace:[^\r\n]*/gi) ?? []).slice(0, 6).join(' ');
             return Object.assign(new Error('The firmware on this board crashes as it starts, and restarts.'),
-                { code: 'crash-loop', detail: [crash?.[0], detail].filter(Boolean).join(' ') });
+                { code: 'crash-loop', detail: [crash?.[0], detail, where].filter(Boolean).join(' ') });
         }
         const project = text.match(/Project name:\s+(\S+)/)?.[1];
         if (project && !project.startsWith('ldn_bridge')) {

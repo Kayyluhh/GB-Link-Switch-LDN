@@ -15,12 +15,12 @@
 #include <string.h>
 
 #include "driver/gpio.h"
-#include "driver/i2c_master.h"
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -67,17 +67,107 @@ static const char *TAG = "sticks3";
 #define PM1_CHARGING_PIN 0      /* low while the cell charges */
 #define PM1_SCREEN_PIN 2        /* high: power for the screen */
 
-static i2c_master_dev_handle_t s_pm1;
+/* I2C on two GPIOs, about 80 kHz, only from the screen's task: no interrupt and no wait
+   that the lines can hold up. The power chip is not reset with this one, so a reset in the
+   middle of a transfer (a USB host's, say) can leave it holding SDA. The chip's I2C
+   peripheral would bring an interrupt on the bridge's and Wi-Fi's core. */
+#define I2C_HALF_US 5
+#define I2C_STRETCH_US 2000
+
+static bool s_pm1_ready;
+
+static void sda(bool high) { gpio_set_level(PIN_SDA, high); }
+
+/* Released, SCL is high once the power chip lets go of it too. */
+static bool scl(bool high)
+{
+    gpio_set_level(PIN_SCL, high);
+    esp_rom_delay_us(I2C_HALF_US);
+    for (int waited = 0; high && !gpio_get_level(PIN_SCL); ++waited)
+    {
+        if (waited >= I2C_STRETCH_US) return false;
+        esp_rom_delay_us(1);
+    }
+    return true;
+}
+
+static bool i2c_start(void)
+{
+    sda(true);
+    if (!scl(true) || !gpio_get_level(PIN_SDA)) return false;
+    sda(false);
+    esp_rom_delay_us(I2C_HALF_US);
+    return scl(false);
+}
+
+static void i2c_stop(void)
+{
+    sda(false);
+    esp_rom_delay_us(I2C_HALF_US);
+    scl(true);
+    sda(true);
+    esp_rom_delay_us(I2C_HALF_US);
+}
+
+/* One bit each way: a released SDA (high) reads what the power chip sends. */
+static bool i2c_bit(bool out, bool *in)
+{
+    sda(out);
+    if (!scl(true)) return false;
+    *in = gpio_get_level(PIN_SDA);
+    return scl(false);
+}
+
+static bool i2c_put(uint8_t byte)
+{
+    bool in;
+    for (int bit = 7; bit >= 0; --bit)
+        if (!i2c_bit(byte >> bit & 1, &in)) return false;
+    return i2c_bit(true, &in) && !in;   /* low: acknowledged */
+}
+
+static bool i2c_get(uint8_t *byte, bool last)
+{
+    bool in;
+    *byte = 0;
+    for (int bit = 0; bit < 8; ++bit)
+    {
+        if (!i2c_bit(true, &in)) return false;
+        *byte = (uint8_t)(*byte << 1 | in);
+    }
+    return i2c_bit(last, &in);
+}
+
+static void i2c_setup(void)
+{
+    gpio_set_level(PIN_SDA, 1);
+    gpio_set_level(PIN_SCL, 1);
+    const gpio_config_t lines = {
+        .pin_bit_mask = 1ULL << PIN_SDA | 1ULL << PIN_SCL,
+        .mode = GPIO_MODE_INPUT_OUTPUT_OD,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&lines);
+    /* A transfer cut short is clocked to its end, until the power chip lets go of SDA. */
+    for (int i = 0; i < 9 && !gpio_get_level(PIN_SDA); ++i) { scl(false); scl(true); }
+    scl(false);
+    i2c_stop();
+}
 
 static bool pm1_read(uint8_t reg, uint8_t *out, size_t length)
 {
-    return s_pm1 && i2c_master_transmit_receive(s_pm1, &reg, 1, out, length, 50) == ESP_OK;
+    bool ok = i2c_start() && i2c_put(PM1_ADDRESS << 1) && i2c_put(reg) &&
+              i2c_start() && i2c_put(PM1_ADDRESS << 1 | 1);
+    for (size_t i = 0; ok && i < length; ++i) ok = i2c_get(&out[i], i + 1 == length);
+    i2c_stop();
+    return ok;
 }
 
 static bool pm1_write(uint8_t reg, uint8_t value)
 {
-    const uint8_t bytes[2] = {reg, value};
-    return s_pm1 && i2c_master_transmit(s_pm1, bytes, sizeof(bytes), 50) == ESP_OK;
+    const bool ok = i2c_start() && i2c_put(PM1_ADDRESS << 1) && i2c_put(reg) && i2c_put(value);
+    i2c_stop();
+    return ok;
 }
 
 /* Nothing is written unless the read worked: PM1_POWER_CONFIG also holds this chip's own
@@ -92,21 +182,7 @@ static bool pm1_change(uint8_t reg, uint8_t clear, uint8_t set)
 
 static bool power_start(void)
 {
-    const i2c_master_bus_config_t bus_config = {
-        .i2c_port = I2C_NUM_0,
-        .sda_io_num = PIN_SDA,
-        .scl_io_num = PIN_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-        .glitch_ignore_cnt = 7,
-    };
-    const i2c_device_config_t device = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = PM1_ADDRESS,
-        .scl_speed_hz = 100000,
-    };
-    i2c_master_bus_handle_t bus;
-    if (i2c_new_master_bus(&bus_config, &bus) != ESP_OK) return false;
-    if (i2c_master_bus_add_device(bus, &device, &s_pm1) != ESP_OK) return false;
+    i2c_setup();
     /* The chip may be asleep: the first tries wake it. */
     int tries = 20;
     while (!pm1_write(PM1_I2C_CONFIG, 0))
@@ -128,7 +204,7 @@ typedef struct { int millivolts; bool usb, charging; } battery_t;
 static void battery_read(battery_t *out)
 {
     uint8_t cell[2], source, pins;
-    if (!pm1_read(PM1_BATTERY_MV, cell, 2) || !pm1_read(PM1_POWER_SOURCE, &source, 1) ||
+    if (!s_pm1_ready || !pm1_read(PM1_BATTERY_MV, cell, 2) || !pm1_read(PM1_POWER_SOURCE, &source, 1) ||
         !pm1_read(PM1_GPIO_IN, &pins, 1))
     {
         memset(out, 0, sizeof(*out));
@@ -326,6 +402,9 @@ static press_t button_poll(button_t *b, int64_t now)
 static void screen_task(void *arg)
 {
     (void)arg;
+    s_pm1_ready = power_start();
+    atomic_store(&s_power_ok, s_pm1_ready);
+    if (!s_pm1_ready) ESP_LOGE(TAG, "the power chip did not answer");
     vTaskDelay(pdMS_TO_TICKS(20));   /* the screen's supply settles */
     backlight_start();
     if (!lcd_start())
@@ -418,9 +497,6 @@ void bridge_board_init(void)
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     gpio_config(&keys);
-    const bool power = power_start();
-    atomic_store(&s_power_ok, power);
-    if (!power) ESP_LOGE(TAG, "the power chip did not answer");
     /* Lowest of this firmware's tasks, on the core Wi-Fi does not use. */
     xTaskCreatePinnedToCore(screen_task, "screen", 4096, NULL, 1, NULL, 1);
 }

@@ -198,8 +198,11 @@ static void battery(const band_t *b, const stick_view_t *v)
 
 static void header(const band_t *b, const stick_view_t *v)
 {
-    ball(b, 8, 5);
-    text(b, &kTitle, 48, 3, WHITE, "GB-Link");
+    /* The ball and the title are centered as one; they end 8 pixels short of the battery. */
+    static const char title[] = "GB-Link";
+    const int left = (STICK_UI_WIDTH - (40 + text_width(&kTitle, title))) / 2;
+    ball(b, left, 5);
+    text(b, &kTitle, left + 40, 3, WHITE, title);
     battery(b, v);
     fill(b, 6, 40, STICK_UI_WIDTH - 12, 2, WHITE);
 }

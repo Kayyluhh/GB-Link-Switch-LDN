@@ -99,6 +99,10 @@ for (const vector of vectors) {
         'abort() was called at PC 0x4008a6bb on core 0\r\nRebooting...\r\nrst:0xc (SW_CPU_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)\r\n';
     let error = esp.silenceExplained();
     check(error.code === 'crash-loop' && error.detail.includes('ESP_ERROR_CHECK failed') && error.detail.includes('pico_link_start'), 'a crash loop is named, with where');
+    esp.bootText = "Guru Meditation Error: Core  0 panic'ed (Interrupt wdt timeout on CPU0). \r\n\r\nCore  0 register dump:\r\n" +
+        'PC      : 0x4037a1b2  PS      : 0x00060534  A0      : 0x80379f10\r\n\r\nBacktrace: 0x4037a1af:0x3fca1230 0x40379f0d:0x3fca1250\r\n';
+    error = esp.silenceExplained();
+    check(error.code === 'crash-loop' && error.detail.includes('PC      : 0x4037a1b2') && error.detail.includes('0x40379f0d:0x3fca1250'), 'a panic is reported with its backtrace');
     esp.bootText = 'rst:0x1 (POWERON_RESET),boot:0x3 (DOWNLOAD_BOOT(UART0/UART1/SDIO_REI_REO_V2))\r\nwaiting for download\r\n';
     error = esp.silenceExplained();
     check(error.code === 'download-mode', 'a chip in its bootloader is named');

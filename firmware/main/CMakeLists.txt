@@ -11,9 +11,9 @@ if(target STREQUAL "esp32")
     set(chip_requires "")
 elseif(target STREQUAL "esp32s3")
     set(chip_sources ${BRIDGE_TRANSPORT_USB})
-    # The last three for the StickS3's screen and power chip: requirements cannot depend on
+    # The last two for the StickS3's screen and power chip: requirements cannot depend on
     # the configuration, sources can.
-    set(chip_requires esp_driver_usb_serial_jtag esp_driver_spi esp_driver_i2c esp_driver_ledc)
+    set(chip_requires esp_driver_usb_serial_jtag esp_driver_spi esp_driver_ledc)
     if(CONFIG_BRIDGE_BOARD_M5STICKS3)
         list(APPEND chip_sources "../boards/m5sticks3/m5sticks3_board.c" "../boards/m5sticks3/stick_ui.c")
     endif()
