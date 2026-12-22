@@ -87,6 +87,27 @@
           }
         ]
       }
+    },
+    "boards": {
+      "m5sticks3": {
+        "name": "M5Stack StickS3",
+        "chip": "ESP32-S3",
+        "tested": false,
+        "parts": [
+          {
+            "address": 0,
+            "path": "bridge/m5sticks3/bootloader.bin"
+          },
+          {
+            "address": 32768,
+            "path": "bridge/m5sticks3/partition-table.bin"
+          },
+          {
+            "address": 65536,
+            "path": "bridge/m5sticks3/ldn_bridge.bin"
+          }
+        ]
+      }
     }
   },
   "adapter": {
