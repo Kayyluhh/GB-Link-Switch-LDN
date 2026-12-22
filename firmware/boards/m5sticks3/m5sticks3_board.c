@@ -69,7 +69,7 @@ static const char *TAG = "sticks3";
 #define PM1_CHARGING_PIN 0      /* low while the cell charges */
 #define PM1_SCREEN_PIN 2        /* high: power for the screen */
 
-/* I2C on two GPIOs, about 80 kHz, only from the screen's task: no interrupt and no wait
+/* I2C on two GPIOs, about 60 kHz, only from the screen's task: no interrupt and no wait
    that the lines can hold up. The power chip is not reset with this one, so a reset in the
    middle of a transfer (a USB host's, say) can leave it holding SDA. The chip's I2C
    peripheral would bring an interrupt on the bridge's and Wi-Fi's core. */
@@ -79,7 +79,13 @@ static const char *TAG = "sticks3";
 
 static bool s_pm1_ready;
 
-static void sda(bool high) { gpio_set_level(PIN_SDA, high); }
+/* Changed while SCL is low, then given time to settle: a released line only rises as fast
+   as its pull-up charges it, and the power chip reads it as SCL goes high. */
+static void sda(bool high)
+{
+    gpio_set_level(PIN_SDA, high);
+    esp_rom_delay_us(I2C_HALF_US);
+}
 
 /* Released, SCL is high once the power chip lets go of it too. */
 static bool scl(bool high)
@@ -99,17 +105,14 @@ static bool i2c_start(void)
     sda(true);
     if (!scl(true) || !gpio_get_level(PIN_SDA)) return false;
     sda(false);
-    esp_rom_delay_us(I2C_HALF_US);
     return scl(false);
 }
 
 static void i2c_stop(void)
 {
     sda(false);
-    esp_rom_delay_us(I2C_HALF_US);
     scl(true);
     sda(true);
-    esp_rom_delay_us(I2C_HALF_US);
 }
 
 /* One bit each way: a released SDA (high) reads what the power chip sends. */
@@ -209,6 +212,21 @@ static bool power_start(void)
     ok &= pm1_change(PM1_GPIO_DRIVE, 1 << PM1_SCREEN_PIN, 0);
     ok &= pm1_change(PM1_GPIO_OUT, 0, 1 << PM1_SCREEN_PIN);
     return ok;
+}
+
+/* Its power and GPIO registers, for the console: what the screen's supply depends on. */
+static const uint8_t kPm1Shown[] = {PM1_POWER_CONFIG, PM1_GPIO_MODE, PM1_GPIO_OUT, PM1_GPIO_IN, PM1_GPIO_DRIVE, PM1_GPIO_FUNCTION};
+static char s_pm1_report[64];
+
+static void power_report(void)
+{
+    size_t at = 0;
+    for (size_t i = 0; i < sizeof(kPm1Shown); ++i)
+    {
+        uint8_t value = 0;
+        const bool ok = pm1_read(kPm1Shown[i], &value, 1);
+        at += (size_t)snprintf(s_pm1_report + at, sizeof(s_pm1_report) - at, ok ? " %02x=%02x" : " %02x=--", kPm1Shown[i], value);
+    }
 }
 
 typedef struct { int millivolts; bool usb, charging; } battery_t;
@@ -431,10 +449,11 @@ static press_t button_poll(button_t *b, int64_t now)
 static void screen_task(void *arg)
 {
     (void)arg;
-    s_pm1_ready = power_start();
+    for (int i = 0; i < 3 && !s_pm1_ready; ++i) s_pm1_ready = power_start();
+    power_report();
     atomic_store(&s_power_ok, s_pm1_ready);
-    if (!s_pm1_ready) ESP_LOGE(TAG, "the power chip did not answer");
-    vTaskDelay(pdMS_TO_TICKS(20));   /* the screen's supply settles */
+    if (!s_pm1_ready) ESP_LOGE(TAG, "the power chip did not take its settings:%s", s_pm1_report);
+    vTaskDelay(pdMS_TO_TICKS(100));   /* the screen's supply settles */
     backlight_start();
     if (!lcd_start())
     {
@@ -587,7 +606,8 @@ void bridge_board_poll(int64_t now_us)
     else if (report_at > 0 && now_us >= report_at)
     {
         report_at = -1;
-        ldn_wire_printf("LDN_BOARD m5sticks3 power=%d screen=%d\n", atomic_load(&s_power_ok), atomic_load(&s_screen_ok));
+        ldn_wire_printf("LDN_BOARD m5sticks3 power=%d screen=%d pm1%s\n", atomic_load(&s_power_ok),
+                        atomic_load(&s_screen_ok), s_pm1_report);
     }
     if (now_us < next) return;
     next = now_us + 100000;

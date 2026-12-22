@@ -93,5 +93,5 @@ pins of its top connector: SC on G1, SI on G2, SO on G3, SD on G4 (see
 ## Console
 
 `LDN_INFO` adds a line `LDN_BOARD m5sticks3`. A second after start the board prints
-`LDN_BOARD m5sticks3 power=1 screen=1`; a 0 means that the power chip did not answer or the
-screen's bus could not be set up. The panel itself cannot report back.
+`LDN_BOARD m5sticks3 power=1 screen=1`; a 0 means that the power chip did not take its
+settings (its registers follow, after `pm1`) or the screen's bus could not be set up. The panel itself cannot report back.
