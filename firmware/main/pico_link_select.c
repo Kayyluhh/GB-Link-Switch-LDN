@@ -67,6 +67,43 @@ static bool uart_on_adapter_pins(void)
     return false;
 }
 
+#if CONFIG_PICO_LINK_AUTO_SWAP
+/* Its output on either pin. With the wires crossed it arrives on this board's own output,
+   which is still an input here, so nothing drives against it. */
+static bool gblink_on_uart(int64_t watch_us)
+{
+    const int pins[2] = {PICO_LINK_PIN_RX, PICO_LINK_PIN_TX};
+    const gpio_config_t pulled_down = {
+        .pin_bit_mask = 1ULL << pins[0] | 1ULL << pins[1],
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&pulled_down);
+    const int64_t start = esp_timer_get_time();
+    int64_t high_since[2] = {-1, -1};
+    while (esp_timer_get_time() - start < watch_us)
+    {
+        vTaskDelay(1);
+        const int64_t now = esp_timer_get_time();
+        for (int i = 0; i < 2; ++i)
+        {
+            if (!gpio_get_level(pins[i])) high_since[i] = -1;
+            else if (high_since[i] < 0) high_since[i] = now;
+        }
+        /* The wires as described first: the GB-Link's input may be pulled up as well. */
+        for (int i = 0; i < 2; ++i)
+        {
+            if (high_since[i] < 0) continue;
+            if (now - high_since[i] < GBLINK_STEADY_US) break;
+            if (pico_link_uart_swapped() != (i == 1)) pico_link_uart_swap();
+            return true;
+        }
+    }
+    return false;
+}
+#else
 static bool gblink_on_uart(int64_t watch_us)
 {
     const gpio_config_t pulled_down = {
@@ -89,11 +126,14 @@ static bool gblink_on_uart(int64_t watch_us)
     }
     return false;
 }
+#endif
 
 static void announce_gblink(void)
 {
-    printf("LDN_WA GB-Link on RX GPIO%d TX GPIO%d: the adapter is the GB-Link's\n", PICO_LINK_PIN_RX,
-           PICO_LINK_PIN_TX);
+    const bool swapped = pico_link_uart_swapped();
+    printf("LDN_WA GB-Link on RX GPIO%d TX GPIO%d%s: the adapter is the GB-Link's\n",
+           swapped ? PICO_LINK_PIN_TX : PICO_LINK_PIN_RX, swapped ? PICO_LINK_PIN_RX : PICO_LINK_PIN_TX,
+           swapped ? " (swapped)" : "");
 }
 
 /* The GBA has clocked a word or pulsed its reset line on this chip's own pins. */
@@ -135,6 +175,15 @@ void pico_link_start(void)
         s_decided = true;
         const bool may_have_gblink = !uart_on_adapter_pins();
         s_gblink = may_have_gblink && gblink_on_uart(GBLINK_WATCH_US);
+#if CONFIG_BRIDGE_BOARD_M5STICKS3
+        /* The pins were chosen for a GB-Link, so one of the adapter's among them is not
+           the adapter's any more: it stays off, whether or not the GB-Link is there yet. */
+        if (!may_have_gblink)
+        {
+            gblink_on_uart(GBLINK_WATCH_US);
+            s_gblink = true;
+        }
+#endif
         if (s_gblink) announce_gblink();
         else if (may_have_gblink) xTaskCreate(recheck_task, "gblink_check", 3072, NULL, 1, NULL);
     }

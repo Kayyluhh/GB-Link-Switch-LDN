@@ -8,8 +8,8 @@
  * everything slow (I2C, the screen, NVS) runs in a low-priority task of its own, so the
  * bridge's 16.7 ms tick never waits for it.
  *
- *   Front button: next page. Side button: brightness; held for a second: turn the picture
- *   around. The power button belongs to the power chip: one click resets, two turn off.
+ *   Front button: next page; held for a second: the menu for the GB-Link's wires. Side
+ *   button: brightness; held for a second: turn the picture around. The power button belongs to the power chip: one click resets, two turn off.
  */
 #include <stdatomic.h>
 #include <stdio.h>
@@ -365,6 +365,15 @@ static void lcd_draw_lines(const char *const *lines, int count)
     }
 }
 
+static void lcd_draw_menu(const stick_menu_t *menu)
+{
+    for (int y = 0; y < STICK_UI_HEIGHT; y += BAND_ROWS)
+    {
+        stick_ui_render_menu(menu, y, BAND_ROWS, s_band);
+        lcd_send_band(y);
+    }
+}
+
 static void backlight_start(void)
 {
     const ledc_timer_config_t timer = {
@@ -406,6 +415,7 @@ static const uint8_t kBrightness[] = {40, 110, 255, 0};
 #define DIM_DUTY 20
 #define DIM_AFTER_MS 60000
 #define HOLD_MS 1000
+#define MENU_IDLE_MS 60000
 
 static struct { uint8_t brightness, flipped; } s_settings = {.brightness = 1};
 
@@ -427,6 +437,38 @@ static void settings_save(void)
     nvs_set_u8(nvs, "flipped", s_settings.flipped);
     nvs_commit(nvs);
     nvs_close(nvs);
+}
+
+/* The GB-Link's two wires, chosen in the menu. Read once, as the link starts, so a change
+   takes effect with a restart. */
+int bridge_board_link_pin(bool rx)
+{
+    static int pins[2];
+    if (!pins[0])
+    {
+        uint8_t tx_pin = 0, rx_pin = 0;
+        nvs_handle_t nvs;
+        if (nvs_open("sticks3", NVS_READONLY, &nvs) == ESP_OK)
+        {
+            nvs_get_u8(nvs, "link_tx", &tx_pin);
+            nvs_get_u8(nvs, "link_rx", &rx_pin);
+            nvs_close(nvs);
+        }
+        const bool chosen = stick_menu_valid(tx_pin, rx_pin);
+        pins[1] = chosen ? rx_pin : CONFIG_PICO_LINK_RX_GPIO;
+        pins[0] = chosen ? tx_pin : CONFIG_PICO_LINK_TX_GPIO;
+    }
+    return pins[rx];
+}
+
+static bool link_pins_save(int tx_pin, int rx_pin)
+{
+    nvs_handle_t nvs;
+    if (nvs_open("sticks3", NVS_READWRITE, &nvs) != ESP_OK) return false;
+    const bool ok = nvs_set_u8(nvs, "link_tx", (uint8_t)tx_pin) == ESP_OK &&
+                    nvs_set_u8(nvs, "link_rx", (uint8_t)rx_pin) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+    nvs_close(nvs);
+    return ok;
 }
 
 typedef struct { int pin; int64_t down_ms; bool held; } button_t;
@@ -493,6 +535,8 @@ static void screen_task(void *arg)
 
     button_t front = {.pin = PIN_KEY1}, side = {.pin = PIN_KEY2};
     stick_page_t page = STICK_PAGE_STATUS;
+    stick_menu_t menu;
+    bool in_menu = false;
     battery_t battery = {0};
     int64_t next_battery = 0, active_ms = 0, save_at = 0;
     int duty = -1;
@@ -516,6 +560,35 @@ static void screen_task(void *arg)
         {
             active_ms = now;
             if (dim) redraw = true;   /* this press only wakes the screen */
+            else if (in_menu)
+            {
+                stick_menu_result_t result = STICK_MENU_STAYS;
+                if (next == PRESS_LONG) result = STICK_MENU_CLOSES;
+                else if (next == PRESS_SHORT) stick_menu_next(&menu);
+                else result = stick_menu_press(&menu);
+                const int tx_pin = stick_menu_tx(&menu), rx_pin = stick_menu_rx(&menu);
+                if (result == STICK_MENU_SAVES &&
+                    (tx_pin != bridge_board_link_pin(false) || rx_pin != bridge_board_link_pin(true)))
+                {
+                    const bool saved = link_pins_save(tx_pin, rx_pin);
+                    const char *line = saved ? "restarting" : "could not be saved";
+                    lcd_draw_lines(&line, 1);
+                    vTaskDelay(pdMS_TO_TICKS(saved ? 300 : 2000));
+                    if (saved) esp_restart();
+                }
+                if (result != STICK_MENU_STAYS) in_menu = false;
+                redraw = true;
+            }
+            else if (next == PRESS_LONG)
+            {
+                /* Not over a session: saving restarts the board. */
+                if (!view.bridge.linked)
+                {
+                    stick_menu_open(&menu, bridge_board_link_pin(false), bridge_board_link_pin(true));
+                    in_menu = true;
+                    redraw = true;
+                }
+            }
             else if (next == PRESS_SHORT) { page = (page + 1) % STICK_PAGE_COUNT; redraw = true; }
             else if (bright == PRESS_SHORT)
             {
@@ -530,13 +603,19 @@ static void screen_task(void *arg)
                 redraw = true;
             }
         }
+        if (in_menu && (view.bridge.linked || now - active_ms > MENU_IDLE_MS)) { in_menu = false; redraw = true; }
         /* Writing flash stops both cores for a moment: not in the middle of a session. */
         if (save_at && now >= save_at && !view.bridge.linked) { settings_save(); save_at = 0; }
 
         /* Counters are on the details page only: no redraw for them on the other. */
         if (page != STICK_PAGE_DETAILS)
             view.rx_frames = view.tx_frames = view.dropped = view.heap_kb = view.lowest_heap_kb = 0;
-        if (redraw || memcmp(&view, &shown, sizeof(view)) != 0)
+        if (in_menu)
+        {
+            if (redraw) lcd_draw_menu(&menu);
+            redraw = false;
+        }
+        else if (redraw || memcmp(&view, &shown, sizeof(view)) != 0)
         {
             shown = view;
             redraw = false;
@@ -580,8 +659,9 @@ void bridge_board_init(void)
     if (s_crashed) crash_show();
 }
 
-/* A GB-Link takes up to a few seconds from power-up to its adapter's first report. */
-#define LINK_START_MS 6000
+/* A GB-Link takes up to a few seconds from power-up to its adapter's first report, and
+   the wires may have to be tried the other way round. */
+#define LINK_START_MS 10000
 
 static stick_link_t link_state(int64_t now_ms)
 {

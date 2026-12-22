@@ -62,5 +62,29 @@ int stick_ui_battery_percent(int millivolts);
    needs no full frame in memory. */
 void stick_ui_render(const stick_view_t *view, stick_page_t page, int y0, int rows, uint16_t *pixels);
 
+/* The menu for the GB-Link's two wires: the Grove port, or any two of the Hat connector's. */
+typedef enum { STICK_MENU_PORT, STICK_MENU_TX, STICK_MENU_RX, STICK_MENU_SAVE, STICK_MENU_CANCEL, STICK_MENU_ROWS } stick_menu_row_t;
+typedef enum { STICK_MENU_STAYS, STICK_MENU_SAVES, STICK_MENU_CLOSES } stick_menu_result_t;
+
+typedef struct
+{
+    bool hat;
+    uint8_t tx, rx;         /* the Hat's GPIOs, kept while the Grove port is chosen */
+    uint8_t row;
+} stick_menu_t;
+
+#define STICK_GROVE_TX 9
+#define STICK_GROVE_RX 10
+
+/* Opens on the pins in use; the Hat's come up as 43 and 44 the first time. */
+void stick_menu_open(stick_menu_t *menu, int tx, int rx);
+void stick_menu_next(stick_menu_t *menu);
+stick_menu_result_t stick_menu_press(stick_menu_t *menu);
+int stick_menu_tx(const stick_menu_t *menu);
+int stick_menu_rx(const stick_menu_t *menu);
+/* Whether these two can be used together: the Grove port's own, or two different Hat pins. */
+bool stick_menu_valid(int tx, int rx);
+void stick_ui_render_menu(const stick_menu_t *menu, int y0, int rows, uint16_t *pixels);
+
 /* The same for up to seven plain lines of 30 characters: the last crash. */
 void stick_ui_render_lines(const char *const *lines, int count, int y0, int rows, uint16_t *pixels);

@@ -15,8 +15,14 @@
    Frames are forwarded whole, header included. */
 
 /* Any ESP pins work (GPIO matrix). Pico side is fixed: GP8 = uart1 TX, GP9 = uart1 RX. */
+#if CONFIG_BRIDGE_BOARD_M5STICKS3
+int bridge_board_link_pin(bool rx);               /* chosen on the board; fixed once it runs */
+#define PICO_LINK_PIN_TX bridge_board_link_pin(false)
+#define PICO_LINK_PIN_RX bridge_board_link_pin(true)
+#else
 #define PICO_LINK_PIN_TX CONFIG_PICO_LINK_TX_GPIO /* -> Pico GP9 (uart1 RX) */
 #define PICO_LINK_PIN_RX CONFIG_PICO_LINK_RX_GPIO /* <- Pico GP8 (uart1 TX) */
+#endif
 #define PICO_LINK_BAUD 921600
 
 #define PICO_LINK_MAX_PAYLOAD 128

@@ -262,8 +262,8 @@ needed; a chip's own USB port ignores the rate. Opening the port resets the chip
 some systems, so a host repeats `LDN_BINARY` and `LDN_HELLO` until the firmware has
 started.
 
-A board with firmware of its own adds a line `LDN_BOARD <name>` to `LDN_INFO`'s answer
-(`m5sticks3`).
+A board with firmware of its own adds a line `LDN_BOARD <name> tx=<gpio> rx=<gpio>` to
+`LDN_INFO`'s answer (`m5sticks3`), with the GPIOs its GB-Link is wired to.
 
 Other additions: `LDN_INFO` reports `LDN_INFO frlg-ldn-bridge <version> chip=<target>
 transport=<name>` with no side effects, which text `LDN_HELLO` does not (it switches

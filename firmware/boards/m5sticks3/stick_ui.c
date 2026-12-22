@@ -88,9 +88,9 @@ void stick_ui_status(const stick_view_t *v, stick_status_t *out)
     }
     switch (v->link)
     {
-    case STICK_LINK_NONE: say(out, STICK_TONE_BAD, "no GB-Link", "check its Grove wires, power"); return;
+    case STICK_LINK_NONE: say(out, STICK_TONE_BAD, "no GB-Link", "check its wires and power"); return;
     case STICK_LINK_WAITING: say(out, STICK_TONE_BUSY, "GB-Link found", "starting its adapter"); return;
-    case STICK_LINK_SILENT: say(out, STICK_TONE_BAD, "GB-Link silent", "check power, wires crossed?"); return;
+    case STICK_LINK_SILENT: say(out, STICK_TONE_BAD, "GB-Link silent", "check its power and wires"); return;
     case STICK_LINK_WRONG_CABLE: say(out, STICK_TONE_BAD, "wrong cable", "use a Game Boy Color cable"); return;
     default: break;
     }
@@ -277,4 +277,94 @@ void stick_ui_render_lines(const char *const *lines, int count, int y0, int rows
     const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
     memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
     for (int i = 0; i < count; ++i) text(&band, &kSmall, 0, 1 + i * 19, i ? WHITE : RED, lines[i]);
+}
+
+/* ---- the wires menu ----------------------------------------------------------- */
+
+/* The Hat connector's GPIOs. Not G0, which the power chip drives to start the download
+   mode. G43 can only send: the chip prints on it as it starts, against a GB-Link's output. */
+static const uint8_t kHatPins[] = {1, 2, 3, 4, 5, 6, 7, 8, 43, 44};
+#define HAT_PINS (sizeof(kHatPins) / sizeof(kHatPins[0]))
+#define SEND_ONLY 43
+
+static bool hat_pin(int pin, bool rx)
+{
+    if (rx && pin == SEND_ONLY) return false;
+    for (size_t i = 0; i < HAT_PINS; ++i)
+        if (kHatPins[i] == pin) return true;
+    return false;
+}
+
+bool stick_menu_valid(int tx, int rx)
+{
+    if (tx == STICK_GROVE_TX && rx == STICK_GROVE_RX) return true;
+    return tx != rx && hat_pin(tx, false) && hat_pin(rx, true);
+}
+
+void stick_menu_open(stick_menu_t *m, int tx, int rx)
+{
+    memset(m, 0, sizeof(*m));
+    m->hat = tx != STICK_GROVE_TX;
+    m->tx = m->hat ? (uint8_t)tx : 43;
+    m->rx = m->hat ? (uint8_t)rx : 44;
+}
+
+int stick_menu_tx(const stick_menu_t *m) { return m->hat ? m->tx : STICK_GROVE_TX; }
+int stick_menu_rx(const stick_menu_t *m) { return m->hat ? m->rx : STICK_GROVE_RX; }
+
+void stick_menu_next(stick_menu_t *m)
+{
+    do m->row = (m->row + 1) % STICK_MENU_ROWS;
+    while (!m->hat && (m->row == STICK_MENU_TX || m->row == STICK_MENU_RX));
+}
+
+static uint8_t next_pin(uint8_t pin, uint8_t other, bool rx)
+{
+    size_t at = 0;
+    while (at < HAT_PINS && kHatPins[at] != pin) ++at;
+    do at = (at + 1) % HAT_PINS;
+    while (kHatPins[at] == other || !hat_pin(kHatPins[at], rx));
+    return kHatPins[at];
+}
+
+stick_menu_result_t stick_menu_press(stick_menu_t *m)
+{
+    switch (m->row)
+    {
+    case STICK_MENU_PORT: m->hat = !m->hat; break;
+    case STICK_MENU_TX: m->tx = next_pin(m->tx, m->rx, false); break;
+    case STICK_MENU_RX: m->rx = next_pin(m->rx, m->tx, true); break;
+    case STICK_MENU_SAVE: return STICK_MENU_SAVES;
+    default: return STICK_MENU_CLOSES;
+    }
+    return STICK_MENU_STAYS;
+}
+
+void stick_ui_render_menu(const stick_menu_t *m, int y0, int rows, uint16_t *pixels)
+{
+    const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
+    const band_t *b = &band;
+    memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
+    text(b, &kSmall, 4, 1, WHITE, "GB-Link wires");
+    fill(b, 0, 18, STICK_UI_WIDTH, 1, GREY);
+    char value[STICK_MENU_ROWS][12] = {{0}};
+    snprintf(value[STICK_MENU_PORT], sizeof(value[0]), "%s", m->hat ? "Hat" : "Grove");
+    snprintf(value[STICK_MENU_TX], sizeof(value[0]), "G%d", stick_menu_tx(m));
+    snprintf(value[STICK_MENU_RX], sizeof(value[0]), "G%d", stick_menu_rx(m));
+    static const char *const kNames[] = {"Port", "To GP9", "To GP8", "Save and restart", "Cancel"};
+    for (int i = 0; i < STICK_MENU_ROWS; ++i)
+    {
+        const int y = 21 + i * 18;
+        const bool fixed = !m->hat && (i == STICK_MENU_TX || i == STICK_MENU_RX);
+        if (i == m->row)
+        {
+            fill(b, 0, y, STICK_UI_WIDTH, 17, RGB(40, 60, 110));
+            text(b, &kSmall, 4, y, AMBER, ">");
+        }
+        text(b, &kSmall, 20, y, fixed ? GREY : WHITE, kNames[i]);
+        text(b, &kSmall, 104, y, fixed ? GREY : GREEN, i < STICK_MENU_SAVE ? value[i] : "");
+    }
+    /* G1 to G4 are also where a GBA can be wired to the board itself. */
+    const bool gba = m->hat && (m->tx <= 4 || m->rx <= 4);
+    text(b, &kSmall, 4, 116, gba ? AMBER : GREY, gba ? "G1-G4: no GBA wired to them" : "front: next  side: change");
 }

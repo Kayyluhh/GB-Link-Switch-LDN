@@ -62,6 +62,26 @@ static void screen(const char *directory, const char *name, const stick_view_t *
     fclose(f);
 }
 
+static void menu(const char *directory, const char *name, const stick_menu_t *m)
+{
+    if (!directory) return;
+    static uint16_t pixels[PIXELS];
+    stick_ui_render_menu(m, 0, STICK_UI_HEIGHT, pixels);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.ppm", directory, name);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6 %d %d 255\n", STICK_UI_WIDTH, STICK_UI_HEIGHT);
+    for (int i = 0; i < PIXELS; ++i)
+    {
+        const uint8_t *p = (const uint8_t *)&pixels[i];
+        const unsigned c = (unsigned)p[0] << 8 | p[1];
+        const uint8_t rgb[3] = {(uint8_t)(c >> 11 << 3), (uint8_t)((c >> 5 & 63) << 2), (uint8_t)((c & 31) << 3)};
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : NULL;
@@ -126,6 +146,45 @@ int main(int argc, char **argv)
         last = p;
     }
     check(rising, "battery percent rises with voltage");
+    /* The wires menu, by button presses. */
+    stick_menu_t m;
+    stick_menu_open(&m, 9, 10);
+    check(!m.hat && stick_menu_tx(&m) == 9 && stick_menu_rx(&m) == 10, "the menu opens on the Grove port");
+    menu(dir, "menu-grove", &m);
+    stick_menu_next(&m);
+    check(m.row == STICK_MENU_SAVE, "the Grove port's pins are not for choosing");
+    stick_menu_next(&m); stick_menu_next(&m);
+    check(m.row == STICK_MENU_PORT && stick_menu_press(&m) == STICK_MENU_STAYS && m.hat, "the port changes to the Hat");
+    check(stick_menu_tx(&m) == 43 && stick_menu_rx(&m) == 44, "which starts on G43 and G44");
+    menu(dir, "menu-hat", &m);
+    bool seen[45][45] = {{false}};
+    int pairs = 0, wrong = 0;
+    for (int i = 0; i < 10; ++i)
+    {
+        m.row = STICK_MENU_TX; stick_menu_press(&m);
+        m.row = STICK_MENU_RX;
+        for (int j = 0; j < 10; ++j)
+        {
+            stick_menu_press(&m);
+            const int tx = stick_menu_tx(&m), rx = stick_menu_rx(&m);
+            wrong += !stick_menu_valid(tx, rx);
+            if (!seen[tx][rx]) { seen[tx][rx] = true; ++pairs; }
+        }
+    }
+    check(wrong == 0, "the menu only offers pairs that can be used");
+    check(pairs >= 72, "and nearly all of them come round");
+    int valid = 0;
+    for (int tx = 0; tx < 256; ++tx) for (int rx = 0; rx < 256; ++rx) valid += stick_menu_valid(tx, rx);
+    check(valid == 10 * 9 - 9 + 1, "every pair of Hat pins but those receiving on G43, and the Grove port");
+    check(!stick_menu_valid(0, 0) && !stick_menu_valid(9, 9) && !stick_menu_valid(39, 40), "not the screen's, nor one twice");
+    stick_menu_open(&m, 2, 6);
+    check(m.hat && m.tx == 2 && m.rx == 6, "it opens on the Hat pins in use");
+    m.row = STICK_MENU_RX;
+    menu(dir, "menu-g2", &m);
+    stick_menu_next(&m);
+    check(stick_menu_press(&m) == STICK_MENU_SAVES, "save");
+    stick_menu_next(&m);
+    check(stick_menu_press(&m) == STICK_MENU_CLOSES, "cancel");
     printf("%d checks, %d failed\n", s_checks, s_failed);
     return s_failed != 0;
 }

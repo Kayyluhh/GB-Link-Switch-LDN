@@ -1110,7 +1110,7 @@ async function onWiringCheck() {
     };
     const stick = state.esp?.info?.board === 'm5sticks3';
     const xiao = state.esp?.info?.chip !== 'esp32';
-    const uartPins = stick ? 'the Grove port' : xiao ? 'D8 and D9' : 'RX2 and TX2';
+    const uartPins = stick ? `G${state.esp.info.linkPins?.[0] ?? 9} and G${state.esp.info.linkPins?.[1] ?? 10}` : xiao ? 'D8 and D9' : 'RX2 and TX2';
     const portPins = stick ? 'G1 to G4' : xiao ? 'D0 to D3' : 'GPIO18, 19, 21 and 22';
     try {
         let result = await heard(2000);
@@ -2543,12 +2543,16 @@ function render() {
     $('standalone-board').hidden = state.standalone !== 'board';
     const chip = pinKey(state.esp?.info);
     const pinName = (gpios, labels, index) => `GPIO${gpios[index]}${labels ? ` (${labels[index]})` : ''}`;
-    const pins = LINK_PINS[chip];
+    // A StickS3's can be chosen on its screen.
+    const chosen = state.esp?.info?.linkPins;
+    const moved = chosen && chosen.some((gpio, index) => gpio !== LINK_PINS[chip]?.[index]);
+    const pins = chosen ?? LINK_PINS[chip];
+    const linkLabels = moved ? null : LINK_PIN_LABELS[chip];
     $('wiring').hidden = Boolean(pins);
     $('wires').hidden = !pins;
     if (pins) {
-        $('wire-tx').textContent = pinName(pins, LINK_PIN_LABELS[chip], 0);
-        $('wire-rx').textContent = pinName(pins, LINK_PIN_LABELS[chip], 1);
+        $('wire-tx').textContent = pinName(pins, linkLabels, 0);
+        $('wire-rx').textContent = pinName(pins, linkLabels, 1);
     }
     const port = PORT_PINS[chip];
     $('port-wiring').hidden = Boolean(port);

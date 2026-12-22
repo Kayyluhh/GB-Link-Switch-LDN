@@ -4,6 +4,9 @@
 
        cc -std=c11 -Wall -Wextra -I tools/host_stubs -I common tools/pico_link_test.c -o /tmp/pico_link_test && /tmp/pico_link_test
 
+   With -DCONFIG_PICO_LINK_AUTO_SWAP=1 -DCROSSED=1 (or 0) it checks instead that the way
+   round the two wires are is found, and then kept.
+
    Adapter model, per the GB-Link firmware: silent until a mode is requested. Status and
    data go to the side that spoke last. Entering the mode answers DeviceReady and
    AwaitMode. In the mode it reports every 500 ms (tag 0x0E, byte 1 = GBA clocking it), and
@@ -48,9 +51,14 @@ static void adapter_status(uint16_t code)
     adapter_emit(PICO_LINK_CHANNEL_STATUS, payload, sizeof(payload));
 }
 
+#ifndef CROSSED
+#define CROSSED 0
+#endif
+static int g_tx_pin;
+
 static void adapter_hears(const uint8_t *frame, size_t length)
 {
-    if (!g_adapter.powered) return;
+    if (!g_adapter.powered || g_tx_pin != (CROSSED ? PICO_LINK_PIN_RX : PICO_LINK_PIN_TX)) return;
     const bool healthy = g_adapter.in_mode && g_adapter.to_uart;
     g_adapter.to_uart = true;
     const bool set_mode = length == HEADER_LENGTH + 3 && frame[2] == PICO_LINK_CHANNEL_COMMAND &&
@@ -114,6 +122,15 @@ static unsigned requests_since(TickType_t since)
 }
 
 static const event_t g_events[] = {
+#if CONFIG_PICO_LINK_AUTO_SWAP
+    {5000, POWER_ON, 0, NULL},
+    {14000, CHECK_LINKED, 0, "an adapter is found whichever way round its wires are"},
+    {40000, CHECK_QUIET_SINCE, 14000, "and left alone"},
+    {40000, POWER_OFF, 0, NULL},                     /* longer than a swap would take */
+    {60000, POWER_ON, 0, NULL},
+    {62100, CHECK_LINKED, 0, "after a restart the wires are not tried the other way again"},
+    {80000, CHECK_QUIET_SINCE, 62100, "and it is left alone again"},
+#else
     {5000, POWER_ON, 0, NULL},                       /* board powered first */
     {6000, CHECK_LINKED, 0, "an adapter powered after the board is put in the mode"},
     {30000, CHECK_QUIET_SINCE, 6000, "a working link is left alone"},
@@ -136,6 +153,7 @@ static const event_t g_events[] = {
     {84000, CHECK_SEARCHED_AT, 79500, "and grows older between reports"},
     {84000, POWER_OFF, 0, NULL},
     {88000, CHECK_NO_SEARCH_REPORTS, 0, "an adapter gone silent no longer reports"},
+#endif
 };
 static size_t g_next_event;
 
@@ -237,7 +255,7 @@ int uart_driver_install(int uart, int rx, int tx, int size, void *queue, int fla
 }
 int uart_driver_delete(int uart) { (void)uart; return ESP_OK; }
 int uart_param_config(int uart, const uart_config_t *config) { (void)uart; (void)config; return ESP_OK; }
-int uart_set_pin(int uart, int tx, int rx, int rts, int cts) { (void)uart; (void)tx; (void)rx; (void)rts; (void)cts; return ESP_OK; }
+int uart_set_pin(int uart, int tx, int rx, int rts, int cts) { (void)uart; g_tx_pin = tx; (void)rx; (void)rts; (void)cts; return ESP_OK; }
 int uart_wait_tx_done(int uart, TickType_t wait) { (void)uart; (void)wait; return ESP_OK; }
 int gpio_config(const gpio_config_t *config) { (void)config; return ESP_OK; }
 int gpio_get_level(gpio_num_t pin) { (void)pin; return 1; }

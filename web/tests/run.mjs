@@ -184,7 +184,7 @@ class FakeBoard {
             else if (command.startsWith('LDN_BEGIN ')) { this.session = parseInt(command.slice(10), 16); reply('LDN_BEGUN'); }
             else if (command === 'LDN_INFO') {
                 reply('LDN_INFO frlg-ldn-bridge 2.0.0 chip=esp32s3 transport=USB Serial/JTAG');
-                if (this.boardName) reply(`LDN_BOARD ${this.boardName}`);
+                if (this.boardName) reply(`LDN_BOARD ${this.boardName} tx=43 rx=44`);
             }
             else if (command === 'LDN_KEYS') reply('LDN_KEYS kek=1 gen=1 master00=1 master12=0 protocol1=1 protocol3=0');
             else if (command.startsWith('LDN_KEY ')) {
@@ -218,6 +218,7 @@ class FakeAdapter {
     const esp = new EspDevice();
     await esp.open(board);
     check(esp.info?.board === 'm5sticks3' && esp.info?.transport === 'USB Serial/JTAG', 'the board names itself');
+    check(esp.info?.linkPins?.join() === '43,44', 'and the pins chosen on it');
     await esp.close();
 
     const manifest = JSON.parse(readFileSync(new URL('../firmware/manifest.json', import.meta.url)));

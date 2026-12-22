@@ -22,8 +22,22 @@ Power the GB-Link from its own USB. The StickS3 runs from its battery or its own
 firmware also turns the Grove port's 5 V output off, but leave the red wire out all the same:
 with the output off, the pin is a power *input* to the StickS3.
 
-If the screen says *GB-Link silent*, the GB-Link has no power or the yellow and white wires
-are swapped. The console command `LDN_PICO_SWAP` swaps them until the next restart.
+The yellow and white wires may be the other way round: the firmware looks for the GB-Link's
+output on both, and while it hears nothing it tries both ways, a few seconds each. The
+details page says *(swapped)* when they are. This is tested against a model of a GB-Link, not
+a real one yet.
+
+### Other pins
+
+Hold the front button for a second for the menu. It offers the Grove port or two pins of the
+Hat connector: G1 to G8, G43 and G44, any two, except that G43 cannot be the one from GP8
+(the chip prints on it as it starts). G43 to GP9 and G44 from GP8 is the pair to prefer. The
+front button moves down, the side button changes; *Save and restart* keeps the choice.
+
+![The menu: the Grove port, the Hat with G43 and G44, the Hat with G2 and G6](../../../images/sticks3-menu.png)
+
+G1 to G4 are also where a GBA can be wired to the board itself (below). With the GB-Link on
+any of them that is off.
 
 ## Installing
 
@@ -52,9 +66,10 @@ To build it, from `firmware/`: `tools/build.sh M5STICKS3`, then `tools/package_w
 StickS3. Install `web/firmware/bridge/m5sticks3/ldn_bridge.bin` with it, from its WebUI or an
 SD card. The web page's *Install firmware* and the `esptool` command above replace Launcher
 instead. In the emulator, the bootloader and partition layout of Launcher's StickS3 release
-started this firmware from an app slot. On a real StickS3 two early builds installed with
-Launcher crashed as the web page connected (an interrupt watchdog reset, cause not found);
-flashed directly, a later build works. Until that is understood, flash directly.
+started this firmware from an app slot. On a real StickS3 the first build, installed with
+Launcher, crashed as the web page connected (an interrupt watchdog reset). The interrupt it
+used for the power chip is gone since; a build without it has not been tried with Launcher.
+Should it crash, the next start shows where.
 
 - Every power-on or reset shows Launcher first; it then starts the bridge.
 - Send `prod.keys` from the web page while the bridge is running, not Launcher. The keys go
@@ -63,13 +78,14 @@ flashed directly, a later build works. Until that is understood, flash directly.
 - Leave the 5V wire out: when it starts, Launcher switches the Grove port's 5 V on to look
   for a keyboard. It also uses G9 and G10 for that, so for a moment it can pull G10 low while
   the GB-Link holds it high. A 1 kΩ resistor in the white wire limits the current, or connect
-  the GB-Link once the bridge is running.
+  the GB-Link once the bridge is running. On the Hat, Launcher holds G2, G7, G8 and G43 high.
 
 ## Buttons
 
 | Button | |
 | --- | --- |
 | Front (KEY1) | the next page: status, details |
+| Front, held for a second | the menu for the GB-Link's pins |
 | Side (KEY2) | brightness: medium, bright, off, low |
 | Side, held for a second | turns the picture around |
 | Power | one click resets, two turn the StickS3 off (the power chip's doing) |

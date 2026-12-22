@@ -43,6 +43,13 @@ config PICO_LINK_RX_GPIO
     help
         D8 on a Seeed Studio XIAO, the pin a GB-Link's expansion socket takes from its GP8.
         RX2 on an original ESP32 board.
+config PICO_LINK_AUTO_SWAP
+    bool "Find out which way round the GB-Link's two wires are"
+    default y if BRIDGE_BOARD_M5STICKS3
+    default n
+    help
+        For a board wired by hand. A GB-Link found on the other pin starts with the two
+        swapped, and while nothing at all is heard from it both ways are tried in turn.
 config PIA_STATIC_ZSTD_CONTEXT
     bool "Reserve the decompression context at link time"
     default y

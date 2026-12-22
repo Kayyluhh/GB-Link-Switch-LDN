@@ -18,6 +18,9 @@
    Silence this long means it left the mode for this board (restart, late power-up,
    or now answering a USB host). */
 #define ADAPTER_SILENCE_MS 3000
+/* A GB-Link never heard from this long, and asked for its mode several times, may be wired
+   the other way round. */
+#define SWAP_AFTER_MS 4000
 
 typedef struct
 {
@@ -213,12 +216,18 @@ static void link_task(void *arg)
     /* Delay the first SetMode. A Pico already in wireless mode sends telemetry, and
        re-entering the mode would reset an adapter the GBA already found. */
     TickType_t nextMode = xTaskGetTickCount() + pdMS_TO_TICKS(1200);
+#if CONFIG_PICO_LINK_AUTO_SWAP
+    TickType_t triedSince = xTaskGetTickCount();
+#endif
     while (s_running)
     {
         /* Host port: frames are fed by the console task. */
         if (s_port == PICO_PORT_HOST)
         {
             remove_driver();
+#if CONFIG_PICO_LINK_AUTO_SWAP
+            triedSince = xTaskGetTickCount();
+#endif
             vTaskDelay(pdMS_TO_TICKS(2));
         }
         else if (!install_driver())
@@ -238,6 +247,19 @@ static void link_task(void *arg)
                 s_gbaActive = false;
                 s_searchReports = false;
             }
+#if CONFIG_PICO_LINK_AUTO_SWAP
+            /* Never once it has been heard: from then on silence means a GB-Link that is
+               off or busy, not crossed wires. */
+            if (s_rxFrames == 0 && (TickType_t)(xTaskGetTickCount() - triedSince) > pdMS_TO_TICKS(SWAP_AFTER_MS))
+            {
+                remove_driver();   /* lets go of both pins */
+                s_swapped = !s_swapped;
+                s_state = RX_SYNC0;
+                triedSince = xTaskGetTickCount();
+                nextMode = triedSince + pdMS_TO_TICKS(500);
+                continue;
+            }
+#endif
         }
 
         /* Retry until AwaitMode. Mode entry samples the cable, and a powered GBA
