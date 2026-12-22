@@ -317,6 +317,7 @@ static void command(const char *line)
         printf("LDN_INFO frlg-ldn-bridge %s chip=%s transport=%s\n", BRIDGE_VERSION, CONFIG_IDF_TARGET,
                bridge_transport_name());
         printf("LDN_BOOT reset=%s\n", reset_name(esp_reset_reason()));
+        if (bridge_board_name()) printf("LDN_BOARD %s\n", bridge_board_name());
         return;
     }
     if (!strcmp(line, "LDN_RF")) {

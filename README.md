@@ -67,6 +67,8 @@ ESP32 board.
   | ESP32-C5 | native USB |
   | ESP32-C3 | native USB |
 
+  The [M5Stack StickS3](firmware/boards/m5sticks3/README.md), an ESP32-S3 with a screen and
+  a battery, has firmware of its own in this repository (not tried on real hardware yet).
 - A Switch with FireRed or LeafGreen, and the `prod.keys` file from your Switch. The
   board needs four keys from it to talk to the Switch. The page sends them to the board
   over USB; nothing is uploaded anywhere.

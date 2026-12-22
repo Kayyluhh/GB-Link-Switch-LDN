@@ -1,0 +1,11 @@
+# M5Stack StickS3 (ESP32-S3-PICO-1-N8R8), on top of sdkconfig.defaults.esp32s3.
+CONFIG_BRIDGE_BOARD_M5STICKS3=y
+# The 8 MB octal PSRAM takes the zstd context, as on the XIAO ESP32-C5: 33 KB more internal
+# RAM, which more than pays for the screen. The Wi-Fi buffers stay in internal RAM. A board
+# whose PSRAM does not answer still boots.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_SPIRAM_MEMTEST=n
+CONFIG_PIA_STATIC_ZSTD_CONTEXT=n

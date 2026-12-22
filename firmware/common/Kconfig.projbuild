@@ -1,4 +1,12 @@
 menu "LDN bridge"
+config BRIDGE_BOARD_M5STICKS3
+    bool "M5Stack StickS3: screen, buttons and battery"
+    depends on IDF_TARGET_ESP32S3
+    default n
+    help
+        Set by tools/build.sh M5STICKS3. The GB-Link's wires go to the Grove port: GPIO9 to
+        GP9 and GPIO10 to GP8. The image is for this board only: it drives the pins of the
+        StickS3's screen and power chip.
 config LDN_PROBE_CHANNEL
     int "Initial 2.4 GHz channel"
     range 1 11
@@ -17,6 +25,7 @@ config LDN_PROBE_LEGACY_PHY
     default y
 config PICO_LINK_TX_GPIO
     int "GPIO wired to the GB-Link's GP9 (its UART RX)"
+    default 9 if BRIDGE_BOARD_M5STICKS3
     default 17 if IDF_TARGET_ESP32
     default 9 if IDF_TARGET_ESP32C3 || IDF_TARGET_ESP32C5
     default 20 if IDF_TARGET_ESP32C6
@@ -26,6 +35,7 @@ config PICO_LINK_TX_GPIO
         TX2 on an original ESP32 board.
 config PICO_LINK_RX_GPIO
     int "GPIO wired to the GB-Link's GP8 (its UART TX)"
+    default 10 if BRIDGE_BOARD_M5STICKS3
     default 16 if IDF_TARGET_ESP32
     default 8 if IDF_TARGET_ESP32C3 || IDF_TARGET_ESP32C5
     default 19 if IDF_TARGET_ESP32C6

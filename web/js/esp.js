@@ -184,6 +184,8 @@ export class EspDevice extends EventTarget {
             this.info = parseInfo(info.find((line) => line.startsWith('LDN_INFO')) ?? '');
             const boot = info.map((line) => line.match(/^LDN_BOOT reset=(\S+)/)).find(Boolean);
             if (this.info && boot) this.info.reset = boot[1];
+            const board = info.map((line) => line.match(/^LDN_BOARD (\S+)/)).find(Boolean);
+            if (this.info && board) this.info.board = board[1];
             this.attached = true;
         } finally {
             this.attaching = false;

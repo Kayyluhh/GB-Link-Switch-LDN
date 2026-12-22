@@ -25,6 +25,9 @@ GB-Link, D0 to D3 for the GBA's link port.
 | ESP32-C3 | native USB | D9 (GPIO9) | D8 (GPIO8) | D0 to D3 (GPIO2, 3, 4, 5) |
 | ESP32 | USB-UART chip, 921600 baud | GPIO17 (TX2) | GPIO16 (RX2) | GPIO18, 21, 19, 22 |
 
+The [M5Stack StickS3](boards/m5sticks3/README.md) has a build of its own, `M5STICKS3`, with
+the GB-Link on its Grove port and the link's state on its screen.
+
 Other boards set their pins under `menuconfig`, "LDN bridge" and "GBA wireless adapter".
 
 Tested boards: Seeed Studio XIAO ESP32-S3 (attach its antenna), ESP32-S3-N16R8,

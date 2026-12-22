@@ -11,6 +11,7 @@ import { parseProdKeys, parseKeyStatus } from '../js/keys.js';
 import { md5 } from '../js/md5.js';
 import { EspDevice, FAST_BAUD, sleep } from '../js/esp.js';
 import { GbLinkSerial } from '../js/gblink.js';
+import { firmwareFor } from '../js/flash-esp.js';
 import { Bridge } from '../js/bridge.js';
 
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
@@ -177,7 +178,10 @@ class FakeBoard {
             if (frame.session !== this.session && command !== 'LDN_HELLO' && !command.startsWith('LDN_BEGIN ')) reply('LDN_ERROR STALE_SESSION');
             else if (command === 'LDN_HELLO') { this.session = 0; reply('LDN_HELLO 1 fake dynamic-session 1472'); }
             else if (command.startsWith('LDN_BEGIN ')) { this.session = parseInt(command.slice(10), 16); reply('LDN_BEGUN'); }
-            else if (command === 'LDN_INFO') reply('LDN_INFO frlg-ldn-bridge 2.0.0 chip=esp32s3 transport=USB Serial/JTAG');
+            else if (command === 'LDN_INFO') {
+                reply('LDN_INFO frlg-ldn-bridge 2.0.0 chip=esp32s3 transport=USB Serial/JTAG');
+                if (this.boardName) reply(`LDN_BOARD ${this.boardName}`);
+            }
             else if (command === 'LDN_KEYS') reply('LDN_KEYS kek=1 gen=1 master00=1 master12=0 protocol1=1 protocol3=0');
             else if (command.startsWith('LDN_KEY ')) {
                 const [, name, value] = command.split(' ');
@@ -200,6 +204,23 @@ class FakeAdapter {
     constructor() { this.onBytes = null; this.written = []; this.left = 0; }
     writeStream(bytes) { this.written.push(...bytes); }
     async leaveMode() { this.left++; }
+}
+
+// ---- a board with firmware of its own
+
+{
+    const board = new FakeBoard();
+    board.boardName = 'm5sticks3';
+    const esp = new EspDevice();
+    await esp.open(board);
+    check(esp.info?.board === 'm5sticks3' && esp.info?.transport === 'USB Serial/JTAG', 'the board names itself');
+    await esp.close();
+
+    const manifest = JSON.parse(readFileSync(new URL('../firmware/manifest.json', import.meta.url)));
+    const refused = (chip, name) => { try { firmwareFor(manifest, chip, name); return false; } catch { return true; } };
+    check(firmwareFor(manifest, 'ESP32-S3').parts[2].path.startsWith('bridge/esp32-s3/'), 'a plain ESP32-S3 gets the plain firmware');
+    check(firmwareFor(manifest, 'ESP32-S3', 'm5sticks3').parts[2].path.startsWith('bridge/m5sticks3/'), 'a StickS3 gets its own');
+    check(refused('ESP32-C6', 'm5sticks3') && refused('ESP32-S3', 'toaster') && refused('ESP8266'), 'other chips and unknown boards are refused');
 }
 
 {

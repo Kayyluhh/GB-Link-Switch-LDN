@@ -32,7 +32,7 @@ export async function withSlowerRetry(rates, attempt, { onStatus = () => {}, onL
     return undefined;
 }
 
-async function flashAt(port, manifest, baudrate, seen, { onStatus = () => {}, onProgress = () => {}, onLog = () => {}, eraseAll = false } = {}) {
+async function flashAt(port, manifest, baudrate, seen, { onStatus = () => {}, onProgress = () => {}, onLog = () => {}, eraseAll = false, board = null } = {}) {
     const terminal = {
         clean() {},
         write() {},
@@ -48,10 +48,9 @@ async function flashAt(port, manifest, baudrate, seen, { onStatus = () => {}, on
         onStatus('Connecting to the chip…');
         await loader.main();
         const chip = loader.chip.CHIP_NAME;
-        const entry = manifest.bridge.chips[chip];
-        if (!entry) throw new Error(`There is no bridge firmware for the ${chip}.`);
+        const entry = firmwareFor(manifest, chip, board);
 
-        onStatus(`Found an ${chip}. Downloading firmware ${manifest.bridge.version}…`);
+        onStatus(`Found an ${chip}. Downloading${entry.name ? ` the ${entry.name}'s` : ''} firmware ${manifest.bridge.version}…`);
         const files = [];
         for (const part of entry.parts) files.push({ address: part.address, data: await fetchBytes(manifest.base + part.path) });
 
@@ -74,10 +73,23 @@ async function flashAt(port, manifest, baudrate, seen, { onStatus = () => {}, on
         });
         onStatus('Written and verified. Restarting the board…');
         await hardReset(transport);
-        return { chip, version: manifest.bridge.version };
+        return { chip: entry.name ?? chip, version: manifest.bridge.version };
     } finally {
         try { await transport.disconnect(); } catch {}
     }
+}
+
+// The images for the detected chip, or for a board that has its own (its id in the manifest).
+export function firmwareFor(manifest, chip, board = null) {
+    if (board) {
+        const entry = manifest.bridge.boards?.[board];
+        if (!entry) throw new Error('This page has no firmware for that board.');
+        if (entry.chip !== chip) throw new Error(`The ${entry.name} has an ${entry.chip}, but this board has an ${chip}. Pick the right board and try again.`);
+        return entry;
+    }
+    const entry = manifest.bridge.chips[chip];
+    if (!entry) throw new Error(`There is no bridge firmware for the ${chip}.`);
+    return entry;
 }
 
 // RTS asserted with DTR released pulls EN via the dev-board auto-reset circuit (or its USB

@@ -670,6 +670,7 @@ static void run_private_join(void)
         if (now - last_advertisement >= 250000) { export_advertisement(); last_advertisement = now; }
         antenna_poll(now);
         gba_vcc_poll(now);
+        bridge_board_poll(now);
         /* The GBA<->Switch protocol ticks every ~16.7 ms; keep this delay minimal. */
         vTaskDelay(pdMS_TO_TICKS(1));
     }
@@ -679,6 +680,8 @@ static void run_private_join(void)
    defaults. */
 __attribute__((weak)) void bridge_board_init(void) {}
 __attribute__((weak)) bool bridge_board_antenna(bool external) { (void)external; return false; }
+__attribute__((weak)) void bridge_board_poll(int64_t now_us) { (void)now_us; }
+__attribute__((weak)) const char *bridge_board_name(void) { return NULL; }
 
 void bridge_wifi_tx_power(void)
 {

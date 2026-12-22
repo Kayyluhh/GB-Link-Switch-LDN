@@ -134,6 +134,7 @@ static struct
     int group;                          /* the one the GBA connected to, -1 none */
     int frames_to_gba, frames_from_gba, to_gba_lost;
     int64_t session_ms;                 /* when the Switch session began, for the summary */
+    int64_t linked_ms;                  /* when the view first saw both sides linked, 0 none */
     int switch_skipped;                 /* joiner role: frames the Switch's counter skipped */
 
     /* Hosting: the GBA's group as advertised, and each Switch station as its client. */
@@ -1699,4 +1700,39 @@ void pia_bridge_status(char *out, size_t cap)
         for (int i = 0; i < g.s.link.rx_first_len && at + 3 < cap; ++i)
             at += (size_t)snprintf(out + at, cap - at, "%02x", g.s.link.rx_first[i]);
     }
+}
+
+void pia_bridge_view(pia_bridge_view_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!g.started) return;
+    const char *partner = NULL;
+    switch (g.state)
+    {
+    case BR_AUTH:
+    case BR_MEMBER:
+    case BR_NET:
+    case BR_RUN:
+        out->phase = g.state == BR_RUN ? PIA_VIEW_JOINED : PIA_VIEW_JOINING;
+        out->switches = 1;
+        out->linked = g.state == BR_RUN && g.child_connected && g.session_up;
+        out->activity = g.union_join ? 0x40 : g.group >= 0 ? kGroupActivity[g.group] : g.room_activity;
+        for (int i = 0; i < g.net.member_count && i < LDN_MAX_MEMBERS; ++i)
+            if (g.net.members[i].index == 0) partner = g.net.members[i].name;
+        break;
+    case BR_HOST:
+        out->phase = PIA_VIEW_HOSTING;
+        out->linked = any_client();
+        out->activity = g.gba_beacon[12] & 0x7f;
+        out->switches = (uint8_t)ldn_host_member_count();
+        if (out->switches && ldn_host_member(0)) partner = ldn_host_member(0)->name;
+        break;
+    default:
+        out->phase = adapter_link_live() && gba_wants_room() ? PIA_VIEW_SEARCHING : PIA_VIEW_IDLE;
+        break;
+    }
+    if (partner) snprintf(out->partner, sizeof(out->partner), "%s", partner);
+    if (!out->linked) g.linked_ms = 0;
+    else if (!g.linked_ms) g.linked_ms = now_ms();
+    out->session_ms = g.linked_ms ? now_ms() - g.linked_ms : 0;
 }

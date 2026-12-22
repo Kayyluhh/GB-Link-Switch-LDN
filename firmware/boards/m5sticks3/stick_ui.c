@@ -1,0 +1,269 @@
+#include "stick_ui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "stick_font.h"
+
+#define RGB(r, g, b) ((uint16_t)(((r) & 0xf8) << 8 | ((g) & 0xfc) << 3 | (b) >> 3))
+#define BLACK RGB(0, 0, 0)
+#define WHITE RGB(255, 255, 255)
+#define GREY RGB(140, 140, 150)
+#define RED RGB(235, 50, 50)
+#define GREEN RGB(80, 220, 110)
+#define AMBER RGB(255, 180, 40)
+
+/* ---- words ------------------------------------------------------------------ */
+
+/* RFU activities, numbered as in pokefirered's constants/union_room.h. */
+static const char *activity_name(uint8_t activity)
+{
+    if (activity & 0x40) return "Union Room";
+    switch (activity & 0x7f)
+    {
+    case 1: return "Single battle";
+    case 2: return "Double battle";
+    case 3: return "Multi battle";
+    case 4: return "Trade";
+    case 9: return "Pokemon Jump";
+    case 10: return "Berry Crush";
+    case 11: return "Dodrio Berries";
+    case 21: return "Wonder Card";
+    case 22: return "Wonder News";
+    default: return "Linked";
+    }
+}
+
+/* The font is ASCII, so a Japanese player's name would be a row of question marks. */
+static bool readable(const char *name)
+{
+    if (!*name) return false;
+    for (; *name; ++name)
+        if (*name < ' ' || *name > '~') return false;
+    return true;
+}
+
+static void say(stick_status_t *out, stick_tone_t tone, const char *headline, const char *detail)
+{
+    memset(out, 0, sizeof(*out));   /* the caller compares whole structs */
+    out->tone = tone;
+    snprintf(out->headline, sizeof(out->headline), "%s", headline);
+    snprintf(out->detail, sizeof(out->detail), "%s", detail);
+}
+
+void stick_ui_status(const stick_view_t *v, stick_status_t *out)
+{
+    const pia_bridge_view_t *b = &v->bridge;
+    const char *partner = readable(b->partner) ? b->partner : "the Switch";
+    char detail[64];
+
+    /* A live session first: whatever else is odd, it is running. */
+    if (b->linked)
+    {
+        if (b->switches > 1) snprintf(detail, sizeof(detail), "with %d Switches", b->switches);
+        else snprintf(detail, sizeof(detail), "with %.24s", partner);
+        say(out, STICK_TONE_GOOD, activity_name(b->activity), detail);
+        return;
+    }
+    if (!v->keys) { say(out, STICK_TONE_BAD, "keys needed", "add prod.keys on the web page"); return; }
+    if (b->phase == PIA_VIEW_STOPPED) { say(out, STICK_TONE_BUSY, "USB control", "a computer runs the radio"); return; }
+    if (b->phase == PIA_VIEW_JOINING)
+    {
+        snprintf(detail, sizeof(detail), "%.30s", partner);
+        say(out, STICK_TONE_BUSY, "joining room", detail);
+        return;
+    }
+    if (b->phase == PIA_VIEW_JOINED)
+    {
+        say(out, STICK_TONE_BUSY, "room found", "pick the group on the GBA");
+        return;
+    }
+    if (b->phase == PIA_VIEW_HOSTING)
+    {
+        if (b->activity & 0x40) say(out, STICK_TONE_GOOD, "Union Room", "waiting for the Switch");
+        else if (b->switches) say(out, STICK_TONE_BUSY, "Switch joining", "accept it on the GBA");
+        else say(out, STICK_TONE_BUSY, "room open", "join it from the Switch");
+        return;
+    }
+    switch (v->link)
+    {
+    case STICK_LINK_NONE: say(out, STICK_TONE_BAD, "no GB-Link", "check its Grove wires, power"); return;
+    case STICK_LINK_WAITING: say(out, STICK_TONE_BUSY, "GB-Link found", "starting its adapter"); return;
+    case STICK_LINK_SILENT: say(out, STICK_TONE_BAD, "GB-Link silent", "check power, wires crossed?"); return;
+    case STICK_LINK_WRONG_CABLE: say(out, STICK_TONE_BAD, "wrong cable", "use a Game Boy Color cable"); return;
+    default: break;
+    }
+    if (b->phase == PIA_VIEW_SEARCHING && v->link != STICK_LINK_READY)
+    {
+        say(out, STICK_TONE_BUSY, "searching", "lead a group on the Switch");
+        return;
+    }
+    if (v->link == STICK_LINK_PAGE) { say(out, STICK_TONE_IDLE, "web page linked", "it carries the adapter"); return; }
+    if (v->link == STICK_LINK_GBA) { say(out, STICK_TONE_GOOD, "GBA connected", "join or lead a group"); return; }
+    say(out, STICK_TONE_GOOD, "radio ready", "start a trade or battle");
+}
+
+/* A single lithium cell at rest, in 10% steps; under load it reads a little low. */
+int stick_ui_battery_percent(int mv)
+{
+    static const uint16_t kCell[11] = {3300, 3600, 3680, 3730, 3770, 3800, 3850, 3910, 3980, 4060, 4150};
+    if (mv < 2500) return -1;
+    if (mv <= kCell[0]) return 0;
+    for (int i = 1; i < 11; ++i)
+        if (mv < kCell[i]) return (i - 1) * 10 + (mv - kCell[i - 1]) * 10 / (kCell[i] - kCell[i - 1]);
+    return 100;
+}
+
+/* ---- drawing ---------------------------------------------------------------- */
+
+typedef struct { int y0, rows; uint16_t *pixels; } band_t;
+
+static void put(const band_t *b, int x, int y, uint16_t color)
+{
+    if (x < 0 || x >= STICK_UI_WIDTH || y < b->y0 || y >= b->y0 + b->rows) return;
+    uint8_t *p = (uint8_t *)&b->pixels[(y - b->y0) * STICK_UI_WIDTH + x];
+    p[0] = (uint8_t)(color >> 8);
+    p[1] = (uint8_t)color;
+}
+
+static void fill(const band_t *b, int x, int y, int w, int h, uint16_t color)
+{
+    for (int j = 0; j < h; ++j)
+        for (int i = 0; i < w; ++i) put(b, x + i, y + j, color);
+}
+
+static void frame(const band_t *b, int x, int y, int w, int h, uint16_t color)
+{
+    fill(b, x, y, w, 1, color);
+    fill(b, x, y + h - 1, w, 1, color);
+    fill(b, x, y, 1, h, color);
+    fill(b, x + w - 1, y, 1, h, color);
+}
+
+typedef struct { const uint8_t *glyphs; int width, height, scale; } font_t;
+static const font_t kTitle = {kFont8x16[0], 8, 16, 2};
+static const font_t kLarge = {kFont12x24[0], 12, 24, 1};
+static const font_t kSmall = {kFont8x16[0], 8, 16, 1};
+
+static void text(const band_t *b, const font_t *f, int x, int y, uint16_t color, const char *s)
+{
+    if (y >= b->y0 + b->rows || y + f->height * f->scale <= b->y0) return;
+    const int stride = (f->width + 7) / 8;
+    for (; *s; ++s, x += f->width * f->scale)
+    {
+        const unsigned char c = (unsigned char)*s;
+        const uint8_t *g = f->glyphs + (c < 32 || c > 126 ? '?' - 32 : c - 32) * f->height * stride;
+        for (int row = 0; row < f->height; ++row)
+            for (int col = 0; col < f->width; ++col)
+                if (g[row * stride + col / 8] & (0x80 >> (col & 7)))
+                    fill(b, x + col * f->scale, y + row * f->scale, f->scale, f->scale, color);
+    }
+}
+
+static int text_width(const font_t *f, const char *s) { return (int)strlen(s) * f->width * f->scale; }
+
+static void centered(const band_t *b, const font_t *f, int y, uint16_t color, const char *s)
+{
+    text(b, f, (STICK_UI_WIDTH - text_width(f, s)) / 2, y, color, s);
+}
+
+/* The ball: red over white, a black band and a button, in 2-pixel blocks to match the type. */
+static void ball(const band_t *b, int left, int top)
+{
+    enum { CELLS = 15 };
+    for (int j = 0; j < CELLS; ++j)
+        for (int i = 0; i < CELLS; ++i)
+        {
+            const int dx = i - CELLS / 2, dy = j - CELLS / 2, d = dx * dx + dy * dy;
+            if (d > 56) continue;
+            uint16_t color = dy < 0 ? RED : WHITE;
+            if (dy == 0 || d <= 9) color = BLACK;
+            if (d <= 4) color = WHITE;
+            fill(b, left + i * 2, top + j * 2, 2, 2, color);
+        }
+}
+
+static void battery(const band_t *b, const stick_view_t *v)
+{
+    const int percent = stick_ui_battery_percent(v->battery_mv);
+    if (percent < 0) return;
+    const uint16_t color = v->charging ? GREEN : percent <= 15 ? RED : WHITE;
+    frame(b, 204, 6, 28, 12, WHITE);
+    fill(b, 232, 9, 2, 6, WHITE);
+    fill(b, 206, 8, percent * 24 / 100, 8, color);
+    char label[12];
+    snprintf(label, sizeof(label), "%d%%", percent);
+    text(b, &kSmall, 234 - text_width(&kSmall, label), 20, GREY, label);
+}
+
+static void header(const band_t *b, const stick_view_t *v)
+{
+    ball(b, 8, 5);
+    text(b, &kTitle, 48, 3, WHITE, "GB-Link");
+    battery(b, v);
+    fill(b, 6, 40, STICK_UI_WIDTH - 12, 2, WHITE);
+}
+
+static void signal_bars(const band_t *b, int x, int y, int rssi)
+{
+    const int bars = rssi >= -50 ? 4 : rssi >= -62 ? 3 : rssi >= -74 ? 2 : 1;
+    for (int i = 0; i < 4; ++i)
+        fill(b, x + i * 5, y + 9 - i * 3, 3, 3 + i * 3, i < bars ? GREEN : RGB(60, 60, 66));
+}
+
+static void status_page(const band_t *b, const stick_view_t *v)
+{
+    static const uint16_t kTone[] = {WHITE, GREEN, AMBER, RED};
+    stick_status_t s;
+    stick_ui_status(v, &s);
+    header(b, v);
+    centered(b, &kLarge, 52, kTone[s.tone], s.headline);
+    centered(b, &kSmall, 82, WHITE, s.detail);
+    char line[32];
+    if (v->bridge.linked)
+    {
+        if (v->seconds >= 3600) snprintf(line, sizeof(line), "%d:%02d:%02d", v->seconds / 3600, v->seconds / 60 % 60, v->seconds % 60);
+        else snprintf(line, sizeof(line), "%02d:%02d", v->seconds / 60, v->seconds % 60);
+        centered(b, &kSmall, 112, WHITE, line);
+    }
+    else centered(b, &kSmall, 112, GREY, v->version ? v->version : "");
+    if (v->rssi) signal_bars(b, 212, 114, v->rssi);
+}
+
+static void row(const band_t *b, int index, const char *name, uint16_t color, const char *value)
+{
+    const int y = 3 + index * 19;
+    text(b, &kSmall, 6, y, GREY, name);
+    text(b, &kSmall, 86, y, color, value);
+}
+
+static void details_page(const band_t *b, const stick_view_t *v)
+{
+    static const char *const kLink[] = {"not found", "starting", "silent", "wrong cable", "ready", "GBA active", "over USB"};
+    char line[40];
+    snprintf(line, sizeof(line), "%s%s", kLink[v->link], v->swapped ? " (swapped)" : "");
+    row(b, 0, v->on_board && v->link != STICK_LINK_NONE ? "Adapter" : "GB-Link",
+        v->link == STICK_LINK_NONE || v->link == STICK_LINK_SILENT || v->link == STICK_LINK_WRONG_CABLE ? RED : WHITE, line);
+    row(b, 1, "Keys", v->keys ? WHITE : RED, v->keys ? "stored" : "missing");
+    snprintf(line, sizeof(line), "%u in %u out", (unsigned)v->rx_frames, (unsigned)v->tx_frames);
+    row(b, 2, "Frames", WHITE, line);
+    snprintf(line, sizeof(line), "%u frames", (unsigned)v->dropped);
+    row(b, 3, "Lost", v->dropped ? AMBER : WHITE, line);
+    if (v->rssi) snprintf(line, sizeof(line), "%d dBm", v->rssi);
+    else snprintf(line, sizeof(line), "no room heard");
+    row(b, 4, "Signal", WHITE, line);
+    if (v->battery_mv) snprintf(line, sizeof(line), "%d.%02d V%s", v->battery_mv / 1000, v->battery_mv % 1000 / 10,
+                                v->charging ? ", charging" : v->usb ? ", USB" : "");
+    else snprintf(line, sizeof(line), "unknown");
+    row(b, 5, "Battery", WHITE, line);
+    snprintf(line, sizeof(line), "%uK, low %uK", (unsigned)v->heap_kb, (unsigned)v->lowest_heap_kb);
+    row(b, 6, "Memory", WHITE, line);
+}
+
+void stick_ui_render(const stick_view_t *view, stick_page_t page, int y0, int rows, uint16_t *pixels)
+{
+    const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
+    memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
+    if (page == STICK_PAGE_DETAILS) details_page(&band, view);
+    else status_page(&band, view);
+}

@@ -27,8 +27,12 @@ import { POOL_SERVER, PoolClient } from './trade/pool.js';
 const $ = (id) => document.getElementById(id);
 
 const CHIP_NAMES = { esp32: 'ESP32', esp32c3: 'ESP32-C3', esp32c5: 'ESP32-C5', esp32c6: 'ESP32-C6', esp32s3: 'ESP32-S3' };
+// Boards with firmware of their own, by the name LDN_INFO gives them. Their pins are listed
+// under that name below, other boards' under their chip's.
+const BOARD_NAMES = { m5sticks3: 'M5Stack StickS3' };
+const pinKey = (info) => (info?.board in BOARD_NAMES ? info.board : info?.chip);
 // Standalone UART link pins: [board TX -> adapter GP9, board RX <- adapter GP8].
-const LINK_PINS = { esp32: [17, 16], esp32c3: [9, 8], esp32c5: [9, 8], esp32c6: [20, 19], esp32s3: [8, 7] };
+const LINK_PINS = { esp32: [17, 16], esp32c3: [9, 8], esp32c5: [9, 8], esp32c6: [20, 19], esp32s3: [8, 7], m5sticks3: [9, 10] };
 // Board labels: a Seeed Studio XIAO's D9 and D8, an original ESP32 board's TX2 and RX2.
 const XIAO_LINK_LABELS = ['D9', 'D8'];
 const LINK_PIN_LABELS = {
@@ -37,10 +41,11 @@ const LINK_PIN_LABELS = {
     esp32c5: XIAO_LINK_LABELS,
     esp32c6: XIAO_LINK_LABELS,
     esp32s3: XIAO_LINK_LABELS,
+    m5sticks3: ['Grove, yellow', 'Grove, white'],
 };
 // The board's own link-port pins, wired straight to a link cable: [SC, SI, SO, SD]. Every
 // XIAO has them on D0 to D3; the original ESP32 has no such labels.
-const PORT_PINS = { esp32: [18, 21, 19, 22], esp32c3: [2, 3, 4, 5], esp32c5: [1, 0, 25, 7], esp32c6: [0, 1, 2, 21], esp32s3: [1, 2, 3, 4] };
+const PORT_PINS = { esp32: [18, 21, 19, 22], esp32c3: [2, 3, 4, 5], esp32c5: [1, 0, 25, 7], esp32c6: [0, 1, 2, 21], esp32s3: [1, 2, 3, 4], m5sticks3: [1, 2, 3, 4] };
 const XIAO_PORT_LABELS = ['D0', 'D1', 'D2', 'D3'];
 const PORT_PIN_LABELS = { esp32c3: XIAO_PORT_LABELS, esp32c5: XIAO_PORT_LABELS, esp32c6: XIAO_PORT_LABELS, esp32s3: XIAO_PORT_LABELS };
 const KEY_NAMES = {
@@ -262,7 +267,7 @@ function espView() {
         return { ...view, connected: Boolean(esp) };
     }
     if (!esp) return { text: 'Plug the board into this computer with a USB data cable.', primary: ['Connect', onEspConnect] };
-    const name = CHIP_NAMES[esp.info?.chip] ?? esp.info?.chip ?? 'board';
+    const name = BOARD_NAMES[esp.info?.board] ?? CHIP_NAMES[esp.info?.chip] ?? esp.info?.chip ?? 'board';
     if (!esp.attached) {
         return { busy: true, connected: true, done: Boolean(state.keys?.complete), text: `${name} · restarting, as it does after every session…` };
     }
@@ -384,7 +389,10 @@ async function refreshEsp() {
     if (!esp) return;
     const info = esp.info;
     const bundled = state.manifest?.bridge.version;
-    $('esp-chip').textContent = CHIP_NAMES[info?.chip] ?? info?.chip ?? 'Unknown';
+    $('esp-chip').textContent = BOARD_NAMES[info?.board] ?? CHIP_NAMES[info?.chip] ?? info?.chip ?? 'Unknown';
+    // An update must not swap a board's own firmware for the plain one.
+    if (info?.board in BOARD_NAMES) $('esp-board').value = info.board;
+    else if (info && info.chip !== 'esp32s3') $('esp-board').value = '';
     $('esp-version').textContent = !info ? 'Older than 2.0' : bundled && newer(bundled, info.version) ? `${info.version} (${bundled} available)` : info.version;
     $('esp-transport').textContent = info ? (info.transport === 'UART' ? `UART, ${esp.baudRate} baud` : info.transport) : '–';
     try {
@@ -462,6 +470,7 @@ async function onEspInstall(eraseAll = false) {
         const { flashBridge } = await import('./flash-esp.js');
         const done = await flashBridge(port, state.manifest, {
             eraseAll,
+            board: $('esp-board').value || null,
             onStatus: (text) => { state.espNote = text; render(); },
             onProgress: (fraction) => { state.espProgress = fraction; setProgress('esp-progress', fraction); },
             onLog: (text) => log('flasher', text),
@@ -1099,9 +1108,10 @@ async function onWiringCheck() {
         const after = await frames();
         return before === null || after === null ? null : after > before;
     };
+    const stick = state.esp?.info?.board === 'm5sticks3';
     const xiao = state.esp?.info?.chip !== 'esp32';
-    const uartPins = xiao ? 'D8 and D9' : 'RX2 and TX2';
-    const portPins = xiao ? 'D0 to D3' : 'GPIO18, 19, 21 and 22';
+    const uartPins = stick ? 'the Grove port' : xiao ? 'D8 and D9' : 'RX2 and TX2';
+    const portPins = stick ? 'G1 to G4' : xiao ? 'D0 to D3' : 'GPIO18, 19, 21 and 22';
     try {
         let result = await heard(2000);
         const onBoard = /LDN_PICO_ADAPTER board/.test(report);
@@ -2531,7 +2541,7 @@ function render() {
     for (const button of $('standalone-setup').children) button.setAttribute('aria-pressed', String(button.dataset.setup === state.standalone));
     $('standalone-gblink').hidden = state.standalone !== 'gblink';
     $('standalone-board').hidden = state.standalone !== 'board';
-    const chip = state.esp?.info?.chip;
+    const chip = pinKey(state.esp?.info);
     const pinName = (gpios, labels, index) => `GPIO${gpios[index]}${labels ? ` (${labels[index]})` : ''}`;
     const pins = LINK_PINS[chip];
     $('wiring').hidden = Boolean(pins);

@@ -19,3 +19,8 @@ bool bridge_board_antenna(bool external);
 bool ldn_session_set_antenna(bool external);
 /* Applies CONFIG_BRIDGE_WIFI_MAX_TX_POWER; the driver forgets it on every esp_wifi_start. */
 void bridge_wifi_tx_power(void);
+/* Called from the bridge's task on every pass, about once a millisecond, on boards with
+   more than a radio (a screen, buttons). Must not block. */
+void bridge_board_poll(int64_t now_us);
+/* The board's name for LDN_INFO, NULL for a plain chip. */
+const char *bridge_board_name(void);
