@@ -3,6 +3,7 @@
 #include "driver/usb_serial_jtag_vfs.h"
 #include "freertos/FreeRTOS.h"
 #include "esp_err.h"
+#include "hal/usb_serial_jtag_ll.h"
 
 static uint32_t dropped;
 
@@ -10,6 +11,12 @@ void bridge_transport_init(void)
 {
     usb_serial_jtag_driver_config_t config = {.rx_buffer_size = CONFIG_BRIDGE_USB_RX_BUFFER,
                                               .tx_buffer_size = CONFIG_BRIDGE_USB_TX_BUFFER};
+    /* This peripheral keeps its settings over a restart, so firmware that ran before (a
+       launcher built on Arduino, say) can leave interrupts enabled that the driver neither
+       expects nor clears. One of those comes with every read by the host: the first would
+       hold this core in the interrupt until the watchdog resets it. The driver enables the
+       two it uses. */
+    usb_serial_jtag_ll_disable_intr_mask(UINT32_MAX);
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&config));
     usb_serial_jtag_vfs_use_driver();
 }

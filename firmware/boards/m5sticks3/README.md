@@ -66,10 +66,8 @@ To build it, from `firmware/`: `tools/build.sh M5STICKS3`, then `tools/package_w
 StickS3. Install `web/firmware/bridge/m5sticks3/ldn_bridge.bin` with it, from its WebUI or an
 SD card. The web page's *Install firmware* and the `esptool` command above replace Launcher
 instead. In the emulator, the bootloader and partition layout of Launcher's StickS3 release
-started this firmware from an app slot. On a real StickS3 the first build, installed with
-Launcher, crashed as the web page connected (an interrupt watchdog reset). The interrupt it
-used for the power chip is gone since; a build without it has not been tried with Launcher.
-Should it crash, the next start shows where.
+started this firmware from an app slot. Builds before 23 December 2026 crash as the web page
+connects (an interrupt watchdog reset, from USB interrupts that Launcher leaves enabled).
 
 - Every power-on or reset shows Launcher first; it then starts the bridge.
 - Send `prod.keys` from the web page while the bridge is running, not Launcher. The keys go
