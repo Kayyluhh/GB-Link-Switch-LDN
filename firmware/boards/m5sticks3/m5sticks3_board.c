@@ -8,7 +8,7 @@
  * everything slow (I2C, the screen, NVS) runs in a low-priority task of its own, so the
  * bridge's 16.7 ms tick never waits for it.
  *
- *   Front button: next page; held for a second: the menu for the GB-Link's wires. Side
+ *   Front button: next page; held for a second: the menu. Side
  *   button: brightness; held for a second: turn the picture around. The power button belongs to the power chip: one click resets, two turn off.
  */
 #include <stdatomic.h>
@@ -27,6 +27,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "nvs_flash.h"
 
 #include "crash_report.h"
 #include "ldn_control.h"
@@ -50,7 +51,12 @@
 /* A free controller: the adapter on this chip's own pins has SPI2. */
 #define LCD_SPI SPI3_HOST
 #define LCD_HZ 40000000
-#define BAND_ROWS 15   /* 135 rows in nine bands of 7,200 bytes */
+/* The screen is drawn in bands, whose rows divide its height: nine of 7,200 bytes on its
+   side, ten of 6,480 upright. */
+#define BAND_ROWS 15
+#define BAND_ROWS_TALL 24
+#define BAND_PIXELS (BAND_ROWS * STICK_UI_WIDTH)
+_Static_assert(BAND_ROWS_TALL * STICK_UI_HEIGHT <= BAND_PIXELS, "either band fits the buffer");
 
 static const char *TAG = "sticks3";
 
@@ -250,8 +256,7 @@ static void battery_read(battery_t *out)
 /* ---- the ST7789 screen ------------------------------------------------------- */
 
 static spi_device_handle_t s_lcd;
-static DMA_ATTR uint16_t s_band[BAND_ROWS * STICK_UI_WIDTH];
-static uint8_t s_first_row;   /* where the glass starts in the controller's memory */
+static DMA_ATTR uint16_t s_band[BAND_PIXELS];
 
 /* Polling transfers: no interrupt on this core, which may be clocking a GBA. */
 static void lcd_send(bool data, const void *bytes, size_t length)
@@ -282,11 +287,17 @@ static void lcd_command(uint8_t command, const uint8_t *data, size_t length)
         lcd_command(command, data, sizeof(data));                              \
     } while (0)
 
-/* Landscape, either way up. The 135x240 glass sits at (52, 40) of the 240x320 memory. */
-static void lcd_orient(bool flipped)
+/* The four ways round, a quarter turn apart. The 135x240 glass sits at (52, 40) of the
+   controller's 240x320 memory, and one column further when that is mirrored. */
+static const struct { uint8_t order, left, top; bool tall; } kTurns[4] = {
+    {0x6c, 40, 53, false}, {0xdc, 53, 40, true}, {0xb8, 40, 52, false}, {0x08, 52, 40, true},
+};
+static uint8_t s_turn;
+
+static void lcd_orient(uint8_t turn)
 {
-    LCD(0x36, flipped ? 0xb8 : 0x6c);
-    s_first_row = flipped ? 52 : 53;
+    s_turn = turn & 3;
+    LCD(0x36, kTurns[s_turn].order);
 }
 
 static bool lcd_start(void)
@@ -336,41 +347,32 @@ static bool lcd_start(void)
     return true;
 }
 
-/* s_band holds rows y on. */
-static void lcd_send_band(int y)
+/* One of these is what a picture shows; the rest stay NULL. */
+typedef struct
 {
-    const int left = 40, right = left + STICK_UI_WIDTH - 1;
-    const int top = s_first_row + y, bottom = top + BAND_ROWS - 1;
-    LCD(0x2a, (uint8_t)(left >> 8), (uint8_t)left, (uint8_t)(right >> 8), (uint8_t)right);
-    LCD(0x2b, (uint8_t)(top >> 8), (uint8_t)top, (uint8_t)(bottom >> 8), (uint8_t)bottom);
-    lcd_command(0x2c, NULL, 0);
-    lcd_send(true, s_band, sizeof(s_band));
-}
+    const stick_view_t *view;
+    stick_page_t page;
+    const stick_menu_t *menu;
+    const char *const *lines;
+    int count;
+} picture_t;
 
-static void lcd_draw(const stick_view_t *view, stick_page_t page)
+static void lcd_draw(const picture_t *p)
 {
-    for (int y = 0; y < STICK_UI_HEIGHT; y += BAND_ROWS)
+    const bool tall = kTurns[s_turn].tall;
+    const int width = tall ? STICK_UI_HEIGHT : STICK_UI_WIDTH, height = tall ? STICK_UI_WIDTH : STICK_UI_HEIGHT;
+    const int rows = tall ? BAND_ROWS_TALL : BAND_ROWS;
+    const int left = kTurns[s_turn].left, right = left + width - 1;
+    for (int y = 0; y < height; y += rows)
     {
-        stick_ui_render(view, page, y, BAND_ROWS, s_band);
-        lcd_send_band(y);
-    }
-}
-
-static void lcd_draw_lines(const char *const *lines, int count)
-{
-    for (int y = 0; y < STICK_UI_HEIGHT; y += BAND_ROWS)
-    {
-        stick_ui_render_lines(lines, count, y, BAND_ROWS, s_band);
-        lcd_send_band(y);
-    }
-}
-
-static void lcd_draw_menu(const stick_menu_t *menu)
-{
-    for (int y = 0; y < STICK_UI_HEIGHT; y += BAND_ROWS)
-    {
-        stick_ui_render_menu(menu, y, BAND_ROWS, s_band);
-        lcd_send_band(y);
+        if (p->menu) stick_ui_render_menu(p->menu, tall, y, rows, s_band);
+        else if (p->lines) stick_ui_render_lines(p->lines, p->count, tall, y, rows, s_band);
+        else stick_ui_render(p->view, p->page, tall, y, rows, s_band);
+        const int top = kTurns[s_turn].top + y, bottom = top + rows - 1;
+        LCD(0x2a, (uint8_t)(left >> 8), (uint8_t)left, (uint8_t)(right >> 8), (uint8_t)right);
+        LCD(0x2b, (uint8_t)(top >> 8), (uint8_t)top, (uint8_t)(bottom >> 8), (uint8_t)bottom);
+        lcd_command(0x2c, NULL, 0);
+        lcd_send(true, s_band, (size_t)(width * rows) * sizeof(*s_band));
     }
 }
 
@@ -417,14 +419,17 @@ static const uint8_t kBrightness[] = {40, 110, 255, 0};
 #define HOLD_MS 1000
 #define MENU_IDLE_MS 60000
 
-static struct { uint8_t brightness, flipped; } s_settings = {.brightness = 1};
+static struct { uint8_t brightness, turn; } s_settings = {.brightness = 1};
 
 static void settings_load(void)
 {
     nvs_handle_t nvs;
     if (nvs_open("sticks3", NVS_READONLY, &nvs) != ESP_OK) return;
     nvs_get_u8(nvs, "brightness", &s_settings.brightness);
-    nvs_get_u8(nvs, "flipped", &s_settings.flipped);
+    /* Earlier builds only knew two ways round. */
+    uint8_t flipped = 0;
+    nvs_get_u8(nvs, "flipped", &flipped);
+    if (nvs_get_u8(nvs, "turn", &s_settings.turn) != ESP_OK || s_settings.turn > 3) s_settings.turn = flipped ? 2 : 0;
     nvs_close(nvs);
     if (s_settings.brightness >= BRIGHTNESS_LEVELS) s_settings.brightness = 1;
 }
@@ -434,7 +439,7 @@ static void settings_save(void)
     nvs_handle_t nvs;
     if (nvs_open("sticks3", NVS_READWRITE, &nvs) != ESP_OK) return;
     nvs_set_u8(nvs, "brightness", s_settings.brightness);
-    nvs_set_u8(nvs, "flipped", s_settings.flipped);
+    nvs_set_u8(nvs, "turn", s_settings.turn);
     nvs_commit(nvs);
     nvs_close(nvs);
 }
@@ -505,23 +510,25 @@ static void screen_task(void *arg)
     atomic_store(&s_screen_ok, true);
     static stick_view_t view, shown;
     static stick_status_t status, shown_status;
-    lcd_orient(false);
+    lcd_orient(s_settings.turn);
     if (s_crashed)
     {
         const char *lines[CRASH_LINES];
         for (int i = 0; i < CRASH_LINES; ++i) lines[i] = s_crash.screen[i];
-        lcd_draw_lines(lines, CRASH_LINES);
+        if (kTurns[s_turn].tall) lcd_orient(0);   /* too wide to stand upright */
+        lcd_draw(&(picture_t){.lines = lines, .count = CRASH_LINES});
         lcd_command(0x29, NULL, 0);
         backlight_set(kBrightness[1]);
         while (atomic_load(&s_crashed)) vTaskDelay(pdMS_TO_TICKS(20));
+        lcd_orient(s_settings.turn);
     }
     /* On before the radio starts, so a start that fails can be told from a dead screen. */
     view.starting = true;
     view.version = "v" BRIDGE_VERSION;
-    lcd_draw(&view, STICK_PAGE_STATUS);
+    lcd_draw(&(picture_t){.view = &view, .page = STICK_PAGE_STATUS});
     lcd_command(0x29, NULL, 0);
     backlight_set(kBrightness[1]);
-    /* The first view comes once the bridge runs; NVS is up by then too. */
+    /* The first view comes once the bridge runs. */
     bool ready = false;
     while (!ready)
     {
@@ -530,8 +537,6 @@ static void screen_task(void *arg)
         ready = s_shared_ready;
         portEXIT_CRITICAL(&s_lock);
     }
-    settings_load();
-    lcd_orient(s_settings.flipped);
 
     button_t front = {.pin = PIN_KEY1}, side = {.pin = PIN_KEY2};
     stick_page_t page = STICK_PAGE_STATUS;
@@ -566,13 +571,19 @@ static void screen_task(void *arg)
                 if (next == PRESS_LONG) result = STICK_MENU_CLOSES;
                 else if (next == PRESS_SHORT) stick_menu_next(&menu);
                 else result = stick_menu_press(&menu);
-                const int tx_pin = stick_menu_tx(&menu), rx_pin = stick_menu_rx(&menu);
-                if (result == STICK_MENU_SAVES &&
-                    (tx_pin != bridge_board_link_pin(false) || rx_pin != bridge_board_link_pin(true)))
+                if (menu.rotation != s_settings.turn)   /* at once, and kept without a restart */
                 {
+                    s_settings.turn = menu.rotation;
+                    lcd_orient(s_settings.turn);
+                    save_at = now + 3000;
+                }
+                const int tx_pin = stick_menu_tx(&menu), rx_pin = stick_menu_rx(&menu);
+                if (result == STICK_MENU_SAVES && stick_menu_changed(&menu))
+                {
+                    if (save_at) { settings_save(); save_at = 0; }
                     const bool saved = link_pins_save(tx_pin, rx_pin);
-                    const char *line = saved ? "restarting" : "could not be saved";
-                    lcd_draw_lines(&line, 1);
+                    const char *line = saved ? "restarting" : "not saved";
+                    lcd_draw(&(picture_t){.lines = &line, .count = 1});
                     vTaskDelay(pdMS_TO_TICKS(saved ? 300 : 2000));
                     if (saved) esp_restart();
                 }
@@ -584,7 +595,7 @@ static void screen_task(void *arg)
                 /* Not over a session: saving restarts the board. */
                 if (!view.bridge.linked)
                 {
-                    stick_menu_open(&menu, bridge_board_link_pin(false), bridge_board_link_pin(true));
+                    stick_menu_open(&menu, s_settings.turn, bridge_board_link_pin(false), bridge_board_link_pin(true));
                     in_menu = true;
                     redraw = true;
                 }
@@ -597,8 +608,8 @@ static void screen_task(void *arg)
             }
             else if (bright == PRESS_LONG)
             {
-                s_settings.flipped = !s_settings.flipped;
-                lcd_orient(s_settings.flipped);
+                s_settings.turn = (s_settings.turn + 2) & 3;
+                lcd_orient(s_settings.turn);
                 save_at = now + 3000;
                 redraw = true;
             }
@@ -612,14 +623,14 @@ static void screen_task(void *arg)
             view.rx_frames = view.tx_frames = view.dropped = view.heap_kb = view.lowest_heap_kb = 0;
         if (in_menu)
         {
-            if (redraw) lcd_draw_menu(&menu);
+            if (redraw) lcd_draw(&(picture_t){.menu = &menu});
             redraw = false;
         }
         else if (redraw || memcmp(&view, &shown, sizeof(view)) != 0)
         {
             shown = view;
             redraw = false;
-            lcd_draw(&view, page);
+            lcd_draw(&(picture_t){.view = &view, .page = page});
         }
         int wanted = kBrightness[s_settings.brightness];
         if (now - active_ms > DIM_AFTER_MS && !view.usb && wanted > DIM_DUTY) wanted = DIM_DUTY;
@@ -647,6 +658,9 @@ static void crash_show(void)
 
 void bridge_board_init(void)
 {
+    /* Early, for the way round the first picture is; app_main does it again and handles
+       what can be wrong with it. */
+    if (nvs_flash_init() == ESP_OK) settings_load();
     atomic_store(&s_crashed, crash_report_take(&s_crash));
     const gpio_config_t keys = {
         .pin_bit_mask = 1ULL << PIN_KEY1 | 1ULL << PIN_KEY2,

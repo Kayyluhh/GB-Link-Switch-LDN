@@ -8,7 +8,7 @@
 /* What the StickS3's screen shows, with no hardware in it: a view of the board goes in,
    pixels come out. tools/stick_ui_test.c builds it on a PC. */
 
-#define STICK_UI_WIDTH 240
+#define STICK_UI_WIDTH 240      /* on its side; the two change places when upright ("tall") */
 #define STICK_UI_HEIGHT 135
 
 typedef enum
@@ -57,13 +57,19 @@ void stick_ui_status(const stick_view_t *view, stick_status_t *out);
 /* Rough charge of the cell from its voltage, 0 to 100; -1 unknown. */
 int stick_ui_battery_percent(int millivolts);
 
-/* Draw rows y0 to y0 + rows - 1 of the page into `pixels`, STICK_UI_WIDTH wide, RGB565 with
+/* Breaks text at spaces into at most `most` lines of `columns` characters, a longer word
+   where it has to. Returns how many there are; what does not fit is left out. */
+#define STICK_UI_LINE 32
+int stick_ui_wrap(const char *text, int columns, int most, char lines[][STICK_UI_LINE]);
+
+/* Draw rows y0 to y0 + rows - 1 of the page into `pixels`, one screen's width, RGB565 with
    the high byte first as the panel takes it. The screen is drawn a band at a time, so it
    needs no full frame in memory. */
-void stick_ui_render(const stick_view_t *view, stick_page_t page, int y0, int rows, uint16_t *pixels);
+void stick_ui_render(const stick_view_t *view, stick_page_t page, bool tall, int y0, int rows, uint16_t *pixels);
 
-/* The menu for the GB-Link's two wires: the Grove port, or any two of the Hat connector's. */
-typedef enum { STICK_MENU_PORT, STICK_MENU_TX, STICK_MENU_RX, STICK_MENU_SAVE, STICK_MENU_CANCEL, STICK_MENU_ROWS } stick_menu_row_t;
+/* The menu: which way round the picture is, and the GB-Link's two wires, on the Grove port or
+   any two of the Hat connector's. */
+typedef enum { STICK_MENU_ROTATE, STICK_MENU_PORT, STICK_MENU_TX, STICK_MENU_RX, STICK_MENU_SAVE, STICK_MENU_CLOSE, STICK_MENU_ROWS } stick_menu_row_t;
 typedef enum { STICK_MENU_STAYS, STICK_MENU_SAVES, STICK_MENU_CLOSES } stick_menu_result_t;
 
 typedef struct
@@ -71,20 +77,24 @@ typedef struct
     bool hat;
     uint8_t tx, rx;         /* the Hat's GPIOs, kept while the Grove port is chosen */
     uint8_t row;
+    uint8_t rotation;       /* quarter turns, 0 to 3; shown as 1 to 4 */
+    uint8_t old_tx, old_rx; /* the wires in use */
 } stick_menu_t;
 
 #define STICK_GROVE_TX 9
 #define STICK_GROVE_RX 10
 
 /* Opens on the pins in use; the Hat's come up as 43 and 44 the first time. */
-void stick_menu_open(stick_menu_t *menu, int tx, int rx);
+void stick_menu_open(stick_menu_t *menu, int rotation, int tx, int rx);
+/* Whether other wires are chosen than those in use: only then is there something to save. */
+bool stick_menu_changed(const stick_menu_t *menu);
 void stick_menu_next(stick_menu_t *menu);
 stick_menu_result_t stick_menu_press(stick_menu_t *menu);
 int stick_menu_tx(const stick_menu_t *menu);
 int stick_menu_rx(const stick_menu_t *menu);
 /* Whether these two can be used together: the Grove port's own, or two different Hat pins. */
 bool stick_menu_valid(int tx, int rx);
-void stick_ui_render_menu(const stick_menu_t *menu, int y0, int rows, uint16_t *pixels);
+void stick_ui_render_menu(const stick_menu_t *menu, bool tall, int y0, int rows, uint16_t *pixels);
 
-/* The same for up to seven plain lines of 30 characters: the last crash. */
-void stick_ui_render_lines(const char *const *lines, int count, int y0, int rows, uint16_t *pixels);
+/* The same for up to seven plain lines, of 30 characters, or 16 when tall. */
+void stick_ui_render_lines(const char *const *lines, int count, bool tall, int y0, int rows, uint16_t *pixels);

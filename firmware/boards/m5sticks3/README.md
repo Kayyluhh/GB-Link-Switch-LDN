@@ -29,10 +29,10 @@ a real one yet.
 
 ### Other pins
 
-Hold the front button for a second for the menu. It offers the Grove port or two pins of the
-Hat connector: G1 to G8, G43 and G44, any two, except that G43 cannot be the one from GP8
+Hold the front button for a second for the [menu](#menu). Its *GB-Link* row offers the Grove
+port or two pins of the Hat connector: G1 to G8, G43 and G44, any two, except that G43 cannot be the one from GP8
 (the chip prints on it as it starts). G43 to GP9 and G44 from GP8 is the pair to prefer. The
-front button moves down, the side button changes; *Save and restart* keeps the choice.
+front button moves down, the side button changes; *Save, restart* keeps the choice.
 
 ![The menu: the Grove port, the Hat with G43 and G44, the Hat with G2 and G6](../../../images/sticks3-menu.png)
 
@@ -66,8 +66,9 @@ To build it, from `firmware/`: `tools/build.sh M5STICKS3`, then `tools/package_w
 StickS3. Install `web/firmware/bridge/m5sticks3/ldn_bridge.bin` with it, from its WebUI or an
 SD card. The web page's *Install firmware* and the `esptool` command above replace Launcher
 instead. In the emulator, the bootloader and partition layout of Launcher's StickS3 release
-started this firmware from an app slot. Builds before 23 December 2026 crash as the web page
-connects (an interrupt watchdog reset, from USB interrupts that Launcher leaves enabled).
+started this firmware from an app slot. It works that way on a real StickS3. Builds before
+23 December 2026 crash as the web page connects (an interrupt watchdog reset, from USB
+interrupts that Launcher leaves enabled).
 
 - Every power-on or reset shows Launcher first; it then starts the bridge.
 - Send `prod.keys` from the web page while the bridge is running, not Launcher. The keys go
@@ -83,13 +84,22 @@ connects (an interrupt watchdog reset, from USB interrupts that Launcher leaves 
 | Button | |
 | --- | --- |
 | Front (KEY1) | the next page: status, details |
-| Front, held for a second | the menu for the GB-Link's pins |
+| Front, held for a second | the menu |
 | Side (KEY2) | brightness: medium, bright, off, low |
 | Side, held for a second | turns the picture around |
 | Power | one click resets, two turn the StickS3 off (the power chip's doing) |
 
 On battery the screen dims a minute after the last change; the next press only wakes it.
 Brightness and orientation are remembered.
+
+## Menu
+
+*Rotate* turns the picture a quarter turn at a time, 1 to 4; 2 and 4 are upright. It applies
+at once and is remembered. The rows below it choose the GB-Link's pins
+([Other pins](#other-pins)), which takes a restart. Holding the front button, or a minute
+without a press, closes the menu.
+
+![Upright: radio ready, the details page, keys needed, GB-Link silent, room found, a trade, the menu](../../../images/sticks3-upright.png)
 
 ## After a crash
 

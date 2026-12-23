@@ -117,12 +117,20 @@ int stick_ui_battery_percent(int mv)
 
 /* ---- drawing ---------------------------------------------------------------- */
 
-typedef struct { int y0, rows; uint16_t *pixels; } band_t;
+typedef struct { int width, height, y0, rows; uint16_t *pixels; } band_t;
+
+static band_t band_clear(bool tall, int y0, int rows, uint16_t *pixels)
+{
+    const band_t b = {.width = tall ? STICK_UI_HEIGHT : STICK_UI_WIDTH, .height = tall ? STICK_UI_WIDTH : STICK_UI_HEIGHT,
+                      .y0 = y0, .rows = rows, .pixels = pixels};
+    memset(pixels, 0, (size_t)(rows * b.width) * sizeof(*pixels));
+    return b;
+}
 
 static void put(const band_t *b, int x, int y, uint16_t color)
 {
-    if (x < 0 || x >= STICK_UI_WIDTH || y < b->y0 || y >= b->y0 + b->rows) return;
-    uint8_t *p = (uint8_t *)&b->pixels[(y - b->y0) * STICK_UI_WIDTH + x];
+    if (x < 0 || x >= b->width || y < b->y0 || y >= b->y0 + b->rows) return;
+    uint8_t *p = (uint8_t *)&b->pixels[(y - b->y0) * b->width + x];
     p[0] = (uint8_t)(color >> 8);
     p[1] = (uint8_t)color;
 }
@@ -165,7 +173,7 @@ static int text_width(const font_t *f, const char *s) { return (int)strlen(s) * 
 
 static void centered(const band_t *b, const font_t *f, int y, uint16_t color, const char *s)
 {
-    text(b, f, (STICK_UI_WIDTH - text_width(f, s)) / 2, y, color, s);
+    text(b, f, (b->width - text_width(f, s)) / 2, y, color, s);
 }
 
 /* The ball: red over white, a black band and a button, in 2-pixel blocks to match the type. */
@@ -184,17 +192,19 @@ static void ball(const band_t *b, int left, int top)
         }
 }
 
-static void battery(const band_t *b, const stick_view_t *v)
+static void battery(const band_t *b, const stick_view_t *v, bool tall)
 {
     const int percent = stick_ui_battery_percent(v->battery_mv);
     if (percent < 0) return;
     const uint16_t color = v->charging ? GREEN : percent <= 15 ? RED : WHITE;
-    frame(b, 204, 6, 28, 12, WHITE);
-    fill(b, 232, 9, 2, 6, WHITE);
-    fill(b, 206, 8, percent * 24 / 100, 8, color);
+    const int x = tall ? 6 : 204, y = tall ? 224 : 6;
+    frame(b, x, y, 28, 12, WHITE);
+    fill(b, x + 28, y + 3, 2, 6, WHITE);
+    fill(b, x + 2, y + 2, percent * 24 / 100, 8, color);
     char label[12];
     snprintf(label, sizeof(label), "%d%%", percent);
-    text(b, &kSmall, 234 - text_width(&kSmall, label), 20, GREY, label);
+    if (tall) text(b, &kSmall, x + 34, y - 2, GREY, label);
+    else text(b, &kSmall, x + 30 - text_width(&kSmall, label), y + 14, GREY, label);
 }
 
 static void header(const band_t *b, const stick_view_t *v)
@@ -204,8 +214,8 @@ static void header(const band_t *b, const stick_view_t *v)
     const int left = (STICK_UI_WIDTH - (40 + text_width(&kTitle, title))) / 2;
     ball(b, left, 5);
     text(b, &kTitle, left + 40, 3, WHITE, title);
-    battery(b, v);
-    fill(b, 6, 40, STICK_UI_WIDTH - 12, 2, WHITE);
+    battery(b, v, false);
+    fill(b, 6, 40, b->width - 12, 2, WHITE);
 }
 
 static void signal_bars(const band_t *b, int x, int y, int rssi)
@@ -215,42 +225,90 @@ static void signal_bars(const band_t *b, int x, int y, int rssi)
         fill(b, x + i * 5, y + 9 - i * 3, 3, 3 + i * 3, i < bars ? GREEN : RGB(60, 60, 66));
 }
 
+int stick_ui_wrap(const char *s, int columns, int most, char lines[][STICK_UI_LINE])
+{
+    int count = 0;
+    while (*s == ' ') ++s;
+    while (*s && count < most)
+    {
+        int length = (int)strlen(s);
+        if (length > columns)
+        {
+            length = columns;
+            while (length > 0 && s[length] != ' ') --length;
+            if (length == 0) length = columns;
+        }
+        snprintf(lines[count++], STICK_UI_LINE, "%.*s", length, s);
+        s += length;
+        while (*s == ' ') ++s;
+    }
+    return count;
+}
+
+/* The session's time, or the version while there is none. */
+static uint16_t bottom_line(const stick_view_t *v, char *line, size_t size)
+{
+    if (!v->bridge.linked) { snprintf(line, size, "%s", v->version ? v->version : ""); return GREY; }
+    if (v->seconds >= 3600) snprintf(line, size, "%d:%02d:%02d", v->seconds / 3600, v->seconds / 60 % 60, v->seconds % 60);
+    else snprintf(line, size, "%02d:%02d", v->seconds / 60, v->seconds % 60);
+    return WHITE;
+}
+
+static const uint16_t kTone[] = {WHITE, GREEN, AMBER, RED};
+
 static void status_page(const band_t *b, const stick_view_t *v)
 {
-    static const uint16_t kTone[] = {WHITE, GREEN, AMBER, RED};
     stick_status_t s;
     stick_ui_status(v, &s);
     header(b, v);
     centered(b, &kLarge, 52, kTone[s.tone], s.headline);
     centered(b, &kSmall, 82, WHITE, s.detail);
     char line[32];
-    if (v->bridge.linked)
-    {
-        if (v->seconds >= 3600) snprintf(line, sizeof(line), "%d:%02d:%02d", v->seconds / 3600, v->seconds / 60 % 60, v->seconds % 60);
-        else snprintf(line, sizeof(line), "%02d:%02d", v->seconds / 60, v->seconds % 60);
-        centered(b, &kSmall, 112, WHITE, line);
-    }
-    else centered(b, &kSmall, 112, GREY, v->version ? v->version : "");
+    const uint16_t color = bottom_line(v, line, sizeof(line));
+    centered(b, &kSmall, 112, color, line);
     if (v->rssi) signal_bars(b, 212, 114, v->rssi);
 }
 
+static void status_page_tall(const band_t *b, const stick_view_t *v)
+{
+    stick_status_t s;
+    stick_ui_status(v, &s);
+    ball(b, (b->width - 30) / 2, 8);
+    centered(b, &kTitle, 40, WHITE, "GB-Link");
+    fill(b, 6, 76, b->width - 12, 2, WHITE);
+    char lines[3][STICK_UI_LINE];
+    /* One line sits where the middle of two would. */
+    int count = stick_ui_wrap(s.headline, b->width / 12, 2, lines);
+    for (int i = 0; i < count; ++i) centered(b, &kLarge, 86 + (2 - count) * 12 + i * 24, kTone[s.tone], lines[i]);
+    count = stick_ui_wrap(s.detail, b->width / 8, 3, lines);
+    for (int i = 0; i < count; ++i) centered(b, &kSmall, 142 + i * 18, WHITE, lines[i]);
+    char line[32];
+    const uint16_t color = bottom_line(v, line, sizeof(line));
+    centered(b, &kSmall, 201, color, line);
+    battery(b, v, true);
+    if (v->rssi) signal_bars(b, 110, 224, v->rssi);
+}
+
+/* A name and its value: side by side, or one above the other when tall. */
 static void row(const band_t *b, int index, const char *name, uint16_t color, const char *value)
 {
-    const int y = 3 + index * 19;
-    text(b, &kSmall, 6, y, GREY, name);
-    text(b, &kSmall, 86, y, color, value);
+    const bool tall = b->width < STICK_UI_WIDTH;
+    const int y = tall ? 1 + index * 34 : 3 + index * 19;
+    text(b, &kSmall, tall ? 2 : 6, y, GREY, name);
+    text(b, &kSmall, tall ? 2 : 86, tall ? y + 16 : y, color, value);
 }
 
 static void details_page(const band_t *b, const stick_view_t *v)
 {
     static const char *const kLink[] = {"not found", "starting", "silent", "wrong cable", "ready", "GBA active", "over USB"};
+    const bool tall = b->width < STICK_UI_WIDTH;
     char line[40];
-    snprintf(line, sizeof(line), "%s%s", kLink[v->link], v->swapped ? " (swapped)" : "");
+    snprintf(line, sizeof(line), "%s%s", kLink[v->link], !v->swapped ? "" : tall ? " swap" : " (swapped)");
     row(b, 0, v->on_board && v->link != STICK_LINK_NONE ? "Adapter" : "GB-Link",
         v->link == STICK_LINK_NONE || v->link == STICK_LINK_SILENT || v->link == STICK_LINK_WRONG_CABLE ? RED : WHITE, line);
     row(b, 1, "Keys", v->keys ? WHITE : RED, v->keys ? "stored" : "missing");
-    snprintf(line, sizeof(line), "%u in %u out", (unsigned)v->rx_frames, (unsigned)v->tx_frames);
-    row(b, 2, "Frames", WHITE, line);
+    snprintf(line, sizeof(line), tall ? "%u/%u" : "%u in %u out", (unsigned)v->rx_frames, (unsigned)v->tx_frames);
+    row(b, 2, tall ? "Frames in/out" : "Frames", WHITE, line);
     snprintf(line, sizeof(line), "%u frames", (unsigned)v->dropped);
     row(b, 3, "Lost", v->dropped ? AMBER : WHITE, line);
     if (v->rssi) snprintf(line, sizeof(line), "%d dBm", v->rssi);
@@ -264,22 +322,21 @@ static void details_page(const band_t *b, const stick_view_t *v)
     row(b, 6, "Memory", WHITE, line);
 }
 
-void stick_ui_render(const stick_view_t *view, stick_page_t page, int y0, int rows, uint16_t *pixels)
+void stick_ui_render(const stick_view_t *view, stick_page_t page, bool tall, int y0, int rows, uint16_t *pixels)
 {
-    const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
-    memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
+    const band_t band = band_clear(tall, y0, rows, pixels);
     if (page == STICK_PAGE_DETAILS) details_page(&band, view);
+    else if (tall) status_page_tall(&band, view);
     else status_page(&band, view);
 }
 
-void stick_ui_render_lines(const char *const *lines, int count, int y0, int rows, uint16_t *pixels)
+void stick_ui_render_lines(const char *const *lines, int count, bool tall, int y0, int rows, uint16_t *pixels)
 {
-    const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
-    memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
+    const band_t band = band_clear(tall, y0, rows, pixels);
     for (int i = 0; i < count; ++i) text(&band, &kSmall, 0, 1 + i * 19, i ? WHITE : RED, lines[i]);
 }
 
-/* ---- the wires menu ----------------------------------------------------------- */
+/* ---- the menu ----------------------------------------------------------------- */
 
 /* The Hat connector's GPIOs. Not G0, which the power chip drives to start the download
    mode. G43 can only send: the chip prints on it as it starts, against a GB-Link's output. */
@@ -301,9 +358,12 @@ bool stick_menu_valid(int tx, int rx)
     return tx != rx && hat_pin(tx, false) && hat_pin(rx, true);
 }
 
-void stick_menu_open(stick_menu_t *m, int tx, int rx)
+void stick_menu_open(stick_menu_t *m, int rotation, int tx, int rx)
 {
     memset(m, 0, sizeof(*m));
+    m->rotation = (uint8_t)(rotation & 3);
+    m->old_tx = (uint8_t)tx;
+    m->old_rx = (uint8_t)rx;
     m->hat = tx != STICK_GROVE_TX;
     m->tx = m->hat ? (uint8_t)tx : 43;
     m->rx = m->hat ? (uint8_t)rx : 44;
@@ -312,10 +372,22 @@ void stick_menu_open(stick_menu_t *m, int tx, int rx)
 int stick_menu_tx(const stick_menu_t *m) { return m->hat ? m->tx : STICK_GROVE_TX; }
 int stick_menu_rx(const stick_menu_t *m) { return m->hat ? m->rx : STICK_GROVE_RX; }
 
+bool stick_menu_changed(const stick_menu_t *m)
+{
+    return stick_menu_tx(m) != m->old_tx || stick_menu_rx(m) != m->old_rx;
+}
+
+/* The Grove port's pins are fixed, and unchanged wires need no saving. */
+static bool row_works(const stick_menu_t *m, int at)
+{
+    if (at == STICK_MENU_TX || at == STICK_MENU_RX) return m->hat;
+    return at != STICK_MENU_SAVE || stick_menu_changed(m);
+}
+
 void stick_menu_next(stick_menu_t *m)
 {
     do m->row = (m->row + 1) % STICK_MENU_ROWS;
-    while (!m->hat && (m->row == STICK_MENU_TX || m->row == STICK_MENU_RX));
+    while (!row_works(m, m->row));
 }
 
 static uint8_t next_pin(uint8_t pin, uint8_t other, bool rx)
@@ -331,6 +403,7 @@ stick_menu_result_t stick_menu_press(stick_menu_t *m)
 {
     switch (m->row)
     {
+    case STICK_MENU_ROTATE: m->rotation = (m->rotation + 1) & 3; break;
     case STICK_MENU_PORT: m->hat = !m->hat; break;
     case STICK_MENU_TX: m->tx = next_pin(m->tx, m->rx, false); break;
     case STICK_MENU_RX: m->rx = next_pin(m->rx, m->tx, true); break;
@@ -340,31 +413,39 @@ stick_menu_result_t stick_menu_press(stick_menu_t *m)
     return STICK_MENU_STAYS;
 }
 
-void stick_ui_render_menu(const stick_menu_t *m, int y0, int rows, uint16_t *pixels)
+void stick_ui_render_menu(const stick_menu_t *m, bool tall, int y0, int rows, uint16_t *pixels)
 {
-    const band_t band = {.y0 = y0, .rows = rows, .pixels = pixels};
+    const band_t band = band_clear(tall, y0, rows, pixels);
     const band_t *b = &band;
-    memset(pixels, 0, (size_t)rows * STICK_UI_WIDTH * sizeof(*pixels));
-    text(b, &kSmall, 4, 1, WHITE, "GB-Link wires");
-    fill(b, 0, 18, STICK_UI_WIDTH, 1, GREY);
-    char value[STICK_MENU_ROWS][12] = {{0}};
+    const int top = tall ? 26 : 2, step = tall ? 25 : 19, pad = tall ? 4 : 1;
+    if (tall)
+    {
+        text(b, &kSmall, 4, 2, WHITE, "Menu");
+        fill(b, 0, 20, b->width, 1, GREY);
+    }
+    char value[STICK_MENU_ROWS][8] = {{0}};
+    snprintf(value[STICK_MENU_ROTATE], sizeof(value[0]), "%d", m->rotation + 1);
     snprintf(value[STICK_MENU_PORT], sizeof(value[0]), "%s", m->hat ? "Hat" : "Grove");
     snprintf(value[STICK_MENU_TX], sizeof(value[0]), "G%d", stick_menu_tx(m));
     snprintf(value[STICK_MENU_RX], sizeof(value[0]), "G%d", stick_menu_rx(m));
-    static const char *const kNames[] = {"Port", "To GP9", "To GP8", "Save and restart", "Cancel"};
+    static const char *const kNames[] = {"Rotate", "GB-Link", "To GP9", "To GP8", "Save, restart", "Close"};
     for (int i = 0; i < STICK_MENU_ROWS; ++i)
     {
-        const int y = 21 + i * 18;
-        const bool fixed = !m->hat && (i == STICK_MENU_TX || i == STICK_MENU_RX);
+        const int y = top + i * step;
+        const bool works = row_works(m, i);
         if (i == m->row)
         {
-            fill(b, 0, y, STICK_UI_WIDTH, 17, RGB(40, 60, 110));
+            fill(b, 0, y - pad, b->width, 16 + 2 * pad, RGB(40, 60, 110));
             text(b, &kSmall, 4, y, AMBER, ">");
         }
-        text(b, &kSmall, 20, y, fixed ? GREY : WHITE, kNames[i]);
-        text(b, &kSmall, 104, y, fixed ? GREY : GREEN, i < STICK_MENU_SAVE ? value[i] : "");
+        text(b, &kSmall, 16, y, works ? WHITE : GREY, kNames[i]);
+        text(b, &kSmall, tall ? 88 : 104, y, works ? GREEN : GREY, value[i]);
     }
     /* G1 to G4 are also where a GBA can be wired to the board itself. */
     const bool gba = m->hat && (m->tx <= 4 || m->rx <= 4);
-    text(b, &kSmall, 4, 116, gba ? AMBER : GREY, gba ? "G1-G4: no GBA wired to them" : "front: next  side: change");
+    const char *hint = gba ? "G1-G4: no GBA wired to them" : "front: next  side: change";
+    if (!tall) { text(b, &kSmall, 4, 118, gba ? AMBER : GREY, hint); return; }
+    char lines[3][STICK_UI_LINE];
+    const int count = stick_ui_wrap(hint, 16, 3, lines);
+    for (int i = 0; i < count; ++i) text(b, &kSmall, 4, 186 + i * 18, gba ? AMBER : GREY, lines[i]);
 }
